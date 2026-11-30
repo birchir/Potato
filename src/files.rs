@@ -180,14 +180,15 @@ pub fn client_log(local: &Path, started: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&fs::read(best.1).ok()?).into_owned())
 }
 
-/// The Roblox user id a client plays as, from its log (the line Bloxstrap reads too:
-/// `[FLog::GameJoinLoadTime] Report game_join_loadtime: ... universeid:N, ... userid:N`). It's there once the
+/// The Roblox user id a client plays as and the game it's in (its universe), from its log (the line Bloxstrap reads
+/// too: `[FLog::GameJoinLoadTime] Report game_join_loadtime: ... universeid:N, ... userid:N`). It's there once the
 /// client has joined a game; several Roblox accounts under one Windows user each have their own log.
-pub fn log_user_id(log: &str) -> Option<u64> {
-    log.lines().rev().filter(|l| l.contains("game_join_loadtime")).find_map(|l| {
-        let rest = &l[l.find("userid:")? + 7..];
-        rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok().filter(|id| *id > 0)
-    })
+pub fn log_join(log: &str) -> Option<(u64, Option<u64>)> {
+    let number = |l: &str, name: &str| -> Option<u64> {
+        let rest = &l[l.find(name)? + name.len()..];
+        rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok().filter(|n| *n > 0)
+    };
+    log.lines().rev().filter(|l| l.contains("game_join_loadtime")).find_map(|l| Some((number(l, " userid:")?, number(l, "universeid:"))))
 }
 
 #[cfg(test)]
@@ -198,9 +199,9 @@ mod tests {
     fn reads_user_id_from_log() {
         let log = "2026-11-26T10:00:01Z,1,2,0 [FLog::Output] ! Joining game 'aaaaaaaa-1111-2222-3333-444444444444' place 1537690962 at 1.2.3.4\n\
                    2026-11-26T10:00:09Z,1,2,0 [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1537690962, gameid:x, universeid:601130232, ugcgame:1, userid:4321, joinid:y\n";
-        assert_eq!(log_user_id(log), Some(4321));
-        assert_eq!(log_user_id("[FLog::Output] ! Joining game 'x' place 1 at 1.2.3.4"), None, "not in a game yet");
-        assert_eq!(log_user_id("[FLog::GameJoinLoadTime] Report game_join_loadtime: userid:0"), None);
+        assert_eq!(log_join(log), Some((4321, Some(601130232))));
+        assert_eq!(log_join("[FLog::Output] ! Joining game 'x' place 1 at 1.2.3.4"), None, "not in a game yet");
+        assert_eq!(log_join("[FLog::GameJoinLoadTime] Report game_join_loadtime: userid:0"), None);
     }
 
     fn temp(name: &str) -> PathBuf {

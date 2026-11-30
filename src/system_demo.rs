@@ -32,8 +32,17 @@ pub struct Cpu {
 
 const MB: u64 = 1 << 20;
 /// After a trim the sample clients use 12% of their RAM: 3.4 GB freed, like a user's real 4 clients.
+fn seconds() -> f64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0.0, |d| d.as_secs_f64())
+}
+/// A few percent of the PC each, up and down.
+fn cpu_time(i: f64) -> u64 {
+    ((seconds() * (4.0 + i * 0.8) + (seconds() * 0.6 + i * 2.0).sin() * 3.5) * 1_000_000.0) as u64
+}
 static TRIMMED: AtomicBool = AtomicBool::new(false);
 fn ram(mb: u64) -> u64 {
+    // breathes a little, so the graphs have something to draw
+    let mb = (mb as f64 * (1.0 + 0.05 * (seconds() * 0.35 + mb as f64).sin() + 0.03 * (seconds() * 1.1 + mb as f64 * 3.0).sin())) as u64;
     if TRIMMED.load(Ordering::Relaxed) { mb * MB * 12 / 100 } else { mb * MB }
 }
 const ACCOUNTS: [(&str, u32, u64); 5] = [("Jay", 1, 0), ("Roblox", 10, 1450), ("Main", 7, 1020), ("Alt1", 8, 797), ("Alt2", 9, 713)];
@@ -51,7 +60,7 @@ pub fn enable_privileges() {}
 pub fn clients() -> Vec<Client> {
     let mut out: Vec<Client> = ACCOUNTS.iter().enumerate().filter(|(_, a)| a.2 > 0).map(|(i, (name, session, mb))| Client {
         pid: 1000 + i as u32, session: *session, sid: format!("S-1-5-21-{i}"), user: name.to_string(), ram: ram(*mb), started: i as u64,
-        cpu_time: i as u64 * 1_000_000,
+        cpu_time: cpu_time(i as f64),
     }).collect();
     // Jay plays several Roblox accounts on the desktop with Roblox Account Manager: one client per log the demo
     // left in Jay's Roblox\logs, started when its log was made (as a real client makes its log when it opens)
@@ -61,7 +70,7 @@ pub fn clients() -> Vec<Client> {
     made.sort();
     out.extend(made.into_iter().enumerate().map(|(i, started)| Client {
         pid: 2000 + i as u32, session: 1, sid: "S-1-5-21-0".into(), user: "Jay".into(), ram: ram(420 + 30 * i as u64), started,
-        cpu_time: (i as u64 + 1) * 3_000_000,
+        cpu_time: cpu_time(i as f64 + 5.0),
     }));
     out
 }
@@ -149,6 +158,13 @@ pub fn clean_standby() -> bool {
 }
 
 pub fn notify(_: &str) {}
+
+/// About 45% busy, up and down.
+pub fn cpu_times() -> (u64, u64) {
+    let all = seconds() * 1e7;
+    let busy = all * 0.45 + ((seconds() * 0.5).sin() * 0.16 + (seconds() * 1.7).sin() * 0.05 + (seconds() * 3.1).sin() * 0.02) * 1e7;
+    ((all - busy) as u64, all as u64)
+}
 
 pub fn memory() -> (u64, u64) {
     let roblox: u64 = ACCOUNTS.iter().map(|a| ram(a.2)).sum();

@@ -165,3 +165,6 @@ impl Drop for Thumbs {
         }
     }
 }
+
+/// Only the demo build has a picture to show in place of a live one.
+pub fn stand_in(_: &eframe::egui::Ui, _: &str, _: eframe::egui::Rect) {}

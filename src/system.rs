@@ -458,6 +458,16 @@ pub fn memory() -> (u64, u64) {
     (m.ullTotalPhys - m.ullAvailPhys, m.ullTotalPhys)
 }
 
+/// How long the PC's cores have been idle and how long in all, added up over every core.
+pub fn cpu_times() -> (u64, u64) {
+    let (mut idle, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default());
+    if unsafe { windows::Win32::System::Threading::GetSystemTimes(Some(&mut idle), Some(&mut kernel), Some(&mut user)) }.is_err() {
+        return (0, 0);
+    }
+    let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    (t(idle), t(kernel) + t(user))   // Windows counts idle as part of kernel
+}
+
 /// Every Windows account on the PC with Roblox installed, from the registry's profile list.
 pub fn profiles() -> Vec<Profile> {
     let mut out = Vec::new();

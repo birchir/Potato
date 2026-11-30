@@ -32,7 +32,7 @@ fn image_url(json: &[u8]) -> Option<String> {
     (d["state"] == "Completed").then(|| d["imageUrl"].as_str().map(String::from)).flatten()
 }
 
-fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
+pub fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
     let mut d = png::Decoder::new(std::io::Cursor::new(bytes));
     d.set_transformations(png::Transformations::normalize_to_color8() | png::Transformations::ALPHA);
     let mut r = d.read_info().ok()?;
@@ -48,22 +48,45 @@ fn decode(bytes: &[u8]) -> Option<egui::ColorImage> {
 }
 
 fn headshot(id: u64) -> Option<Vec<u8>> {
-    let cache = crate::engine::config_path().with_file_name("avatars").join(format!("{id}.png"));
+    picture(&format!("{id}.png"), &format!("https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={id}&size=150x150&format=Png&isCircular=false"))
+}
+
+/// A picture from Roblox's thumbnail API, kept for a day.
+fn picture(file: &str, api: &str) -> Option<Vec<u8>> {
+    let cache = crate::engine::config_path().with_file_name("avatars").join(file);
     let fresh = std::fs::metadata(&cache).and_then(|m| m.modified()).is_ok_and(|t| t.elapsed().unwrap_or_default() < Duration::from_secs(24 * 3600));
-    if !fresh {
-        let api = format!("https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={id}&size=150x150&format=Png&isCircular=false");
-        if let Some(png) = crate::engine::fetch(&api, 15).and_then(|j| image_url(&j)).and_then(|u| crate::engine::fetch(&u, 15)) {
-            let _ = std::fs::create_dir_all(cache.parent().unwrap_or(Path::new(".")));
-            let _ = std::fs::write(&cache, &png);
-            return Some(png);
-        }
+    if !fresh && let Some(png) = crate::engine::fetch(api, 15).and_then(|j| image_url(&j)).and_then(|u| crate::engine::fetch(&u, 15)) {
+        let _ = std::fs::create_dir_all(cache.parent().unwrap_or(Path::new(".")));
+        let _ = std::fs::write(&cache, &png);
+        return Some(png);
     }
     std::fs::read(&cache).ok()   // offline: yesterday's picture beats none
+}
+
+/// The `Avatars` key of a game (its name is the `username`, its icon the `texture`).
+pub fn game_key(universe: u64) -> String {
+    format!("game:{universe}")
 }
 
 /// The `Avatars` key of a Roblox account looked up by user id (Windows account names are the other keys).
 pub fn user_key(id: u64) -> String {
     format!("#{id}")
+}
+
+/// A game's name without the emoji and [UPDATE] tags games put in it ("🎃 [SQUISHY] Pet Simulator 99! 🎃" is
+/// "Pet Simulator 99!"), or as it is when nothing else is left.
+fn plain_name(name: &str) -> String {
+    let mut depth = 0;
+    let text: String = name.chars().filter(|c| {
+        match c {
+            '[' => depth += 1,
+            ']' if depth > 0 => { depth -= 1; return false; }
+            _ => {}
+        }
+        depth == 0 && (*c as u32) < 0x2100
+    }).collect();
+    let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() { name.to_string() } else { text }
 }
 
 #[derive(Default)]
@@ -78,26 +101,6 @@ pub struct Avatars {
     found: Arc<Mutex<HashMap<String, Found>>>,
     asked: HashSet<String>,
     textures: HashMap<String, egui::TextureHandle>,
-    colors: HashMap<String, egui::Color32>,
-}
-
-/// The color that stands out in a picture: the average of its solid pixels, the colorful ones counting most, bright
-/// enough to see on black. A grey avatar stays grey.
-fn main_color(image: &egui::ColorImage) -> egui::Color32 {
-    let (mut sum, mut total) = ([0.0_f32; 3], 0.0);
-    for p in image.pixels.iter().filter(|p| p.a() > 200) {
-        let c = [p.r() as f32, p.g() as f32, p.b() as f32];
-        let spread = c.iter().copied().fold(0.0, f32::max) - c.iter().copied().fold(255.0, f32::min);
-        let w = 1.0 + spread * spread / 64.0;
-        for i in 0..3 {
-            sum[i] += c[i] * w;
-        }
-        total += w;
-    }
-    let max = sum.iter().copied().fold(0.0, f32::max) / f32::max(total, 1.0);
-    let k = if max > 0.0 { 200.0 / max } else { 0.0 } / f32::max(total, 1.0);   // the brightest channel at 200
-    let c = sum.map(|v| (v * k).round() as u8);
-    if max > 0.0 { egui::Color32::from_rgb(c[0], c[1], c[2]) } else { egui::Color32::from_gray(150) }
 }
 
 impl Avatars {
@@ -112,6 +115,26 @@ impl Avatars {
             std::thread::spawn(move || {
                 let Some((id, username)) = roblox_user(&local) else { return };
                 let image = headshot(id).and_then(|b| decode(&b));
+                found.lock().unwrap().insert(key, Found { username, image });
+                ctx.request_repaint();
+            });
+        }
+    }
+
+    /// Look up games: their name and icon, under `game_key(id)`.
+    pub fn load_games(&mut self, ctx: &egui::Context, ids: impl IntoIterator<Item = u64>) {
+        for id in ids {
+            let key = game_key(id);
+            if !self.asked.insert(key.clone()) {
+                continue;
+            }
+            let (found, ctx) = (self.found.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let name = crate::engine::fetch(&format!("https://games.roblox.com/v1/games?universeIds={id}"), 15)
+                    .and_then(|j| serde_json::from_slice::<Value>(&j).ok()).and_then(|v| v["data"][0]["name"].as_str().map(plain_name));
+                let Some(username) = name else { return };
+                let image = picture(&format!("game-{id}.png"), &format!("https://thumbnails.roblox.com/v1/games/icons?universeIds={id}&size=150x150&format=Png&isCircular=false"))
+                    .and_then(|b| decode(&b));
                 found.lock().unwrap().insert(key, Found { username, image });
                 ctx.request_repaint();
             });
@@ -149,15 +172,9 @@ impl Avatars {
             return Some(t.clone());
         }
         let image = self.found.lock().unwrap().get_mut(&key)?.image.take()?;
-        self.colors.insert(key.clone(), main_color(&image));
         let t = ctx.load_texture(format!("avatar-{key}"), image, egui::TextureOptions::LINEAR);
         self.textures.insert(key, t.clone());
         Some(t)
-    }
-
-    /// The avatar's own color, once it's loaded (after `texture`).
-    pub fn color(&self, name: &str) -> Option<egui::Color32> {
-        self.colors.get(&name.to_lowercase()).copied()
     }
 }
 
@@ -166,13 +183,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn picks_the_standout_color() {
-        let mut img = egui::ColorImage::filled([4, 4], egui::Color32::from_gray(90));
-        assert_eq!(main_color(&img), egui::Color32::from_gray(200), "grey stays grey, made bright enough");
-        img.pixels[..4].fill(egui::Color32::from_rgb(220, 30, 30));
-        let c = main_color(&img);
-        assert!(c.r() > c.g() + 60 && c.r() > c.b() + 60, "a little red beats a lot of grey: {c:?}");
-        assert_eq!(main_color(&egui::ColorImage::filled([2, 2], egui::Color32::TRANSPARENT)), egui::Color32::from_gray(150));
+    fn game_names() {
+        assert_eq!(plain_name("🎃 [SQUISHY] Pet Simulator 99! 🎃"), "Pet Simulator 99!");
+        assert_eq!(plain_name("Bee Swarm Simulator"), "Bee Swarm Simulator");
+        assert_eq!(plain_name("[ALPHA]"), "[ALPHA]", "never empty");
     }
 
     #[test]
