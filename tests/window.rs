@@ -7,6 +7,9 @@ use eframe::egui;
 use egui_kittest::Harness;
 use egui_kittest::kittest::Queryable;
 
+/// Both tests save to the same settings file, so they take turns.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// Every test run gets its own empty settings folder (the demo's ProgramData), so what the clicks save can be checked.
 fn data_dir() -> std::path::PathBuf {
     static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
@@ -19,6 +22,16 @@ fn data_dir() -> std::path::PathBuf {
             let dir = std::env::temp_dir().join("potato-demo").join(name).join("Roblox").join("LocalStorage");
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("appStorage.json"), format!(r#"{{"UserId":"{id}","Username":"{user}"}}"#)).unwrap();
+        }
+        // Jay's desktop: three Roblox accounts from Roblox Account Manager, a log each (made a second apart, like
+        // clients opened one after another)
+        let logs = std::env::temp_dir().join("potato-demo").join("Jay").join("Roblox").join("logs");
+        let _ = std::fs::remove_dir_all(&logs);
+        std::fs::create_dir_all(&logs).unwrap();
+        for (i, id) in [261u64, 16, 1311].iter().enumerate() {
+            std::fs::write(logs.join(format!("0.1_2026112{i}T100000Z_Player_ABC{i}_last.log")),
+                format!("[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1537690962, universeid:601130232, userid:{id}, joinid:x\n")).unwrap();
+            std::thread::sleep(std::time::Duration::from_millis(1100));
         }
         d
     }).clone()
@@ -37,6 +50,7 @@ fn harness(size: [f32; 2]) -> Harness<'static, potato::app::App> {
 }
 
 fn save(h: &mut Harness<'static, potato::app::App>, name: &str) {
+    h.run_steps(20);   // every animation settled
     let image = h.render().expect("render");
     image.save(format!("{}/target/window-{name}.png", env!("CARGO_MANIFEST_DIR"))).expect("save");
 }
@@ -44,6 +58,7 @@ fn save(h: &mut Harness<'static, potato::app::App>, name: &str) {
 #[test]
 #[ignore]
 fn draw_the_window() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness([1180.0, 800.0]);   // the window's own size when it opens
     for size in ["Small", "Medium", "Large"] {
         h.get_by_role_and_label(egui::accesskit::Role::RadioButton, size).click();
@@ -59,9 +74,26 @@ fn draw_the_window() {
     }
     save(&mut h, "toast");
     save(&mut harness([1920.0, 1000.0]), "maximized");
+    let mut h = harness([1000.0, 1100.0]);
+    h.get_by_role_and_label(egui::accesskit::Role::Tab, "Accounts").click();
+    h.run_steps(4);
+    save(&mut h, "accounts");
+    h.get_all_by_label("Shedletsky").next().expect("Shedletsky row").click();
+    h.run_steps(6);
+    save(&mut h, "roblox-account");
+    // its own CPU settings are saved under its Roblox id, apart from Jay's
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Its Own CPU Settings").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Low").click();
+    for _ in 0..20 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        h.run_steps(1);
+    }
+    assert_eq!(saved()["accounts"]["roblox:261"]["priority"], "idle", "Shedletsky's own priority saved");
     let mut h = harness([1000.0, 1300.0]);
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "Performance").click();
     h.run_steps(4);
+    steps(&mut h, 14);
     save(&mut h, "whole-pc");
     let mut h = harness([1000.0, 1100.0]);
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "RDPs").click();
@@ -85,6 +117,7 @@ fn saved() -> serde_json::Value {
 #[ignore]
 fn click_and_type_everywhere() {
     use egui::accesskit::Role;
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness([1400.0, 1100.0]);
     // Overview: free one tile's RAM, then every picture size really changes the pictures
     h.get_all_by_label("Free RAM").next().expect("a tile with Free RAM").click();
@@ -135,6 +168,13 @@ fn click_and_type_everywhere() {
     h.get_by_role_and_label(Role::Tab, "Accounts").click();
     steps(&mut h, 4);
     assert!(h.query_by_label("@builderman").is_some(), "each account shows its Roblox username");
+    // a row's switch turns Potato off and on for that account without leaving the list
+    for want in [false, true] {
+        h.get_by_role_and_label(Role::Switch, "Potato Runs Alt2").click();
+        steps(&mut h, 4);
+        assert_eq!(saved()["accounts"]["S-1-5-21-4"]["on"], want, "the row's switch");
+        assert!(h.query_by_role_and_label(Role::Switch, "Potato Runs Alt2").is_some(), "and the list stays open");
+    }
     save(&mut h, "clicked-accounts");
     // the sidebar's account goes straight to its page
     h.get_by_role_and_label(Role::Tab, "Alt2").click();
@@ -175,10 +215,15 @@ fn click_and_type_everywhere() {
     h.get_by_role_and_label(Role::Switch, "High Performance Power Plan").click();
     steps(&mut h, 30);
     assert!(!potato::power::read().high_performance, "its switch puts the power plan back");
+    h.get_by_role_and_label(Role::Tab, "Windows").click();
+    steps(&mut h, 4);
     h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();
     steps(&mut h, 30);
     assert!(potato::power::read().updates_off && saved()["blockUpdates"] == true, "Stop Windows Updates stops them and remembers it");
     assert!(h.query_all_by_label_contains("Microsoft Store").count() >= 2, "and warns about the Microsoft Store, on the page and when it's done");
+    save(&mut h, "performance-windows");
+    h.get_by_role_and_label(Role::Tab, "RAM, CPU And Restarts").click();
+    steps(&mut h, 4);
     h.get_by_label("Cores For RDPs And Macros").click();
     steps(&mut h, 4);
     h.get_by_label("Last 3 Cores").click();
@@ -189,24 +234,25 @@ fn click_and_type_everywhere() {
     // RDPs: the lag switches answer (the demo Windows keeps its answers, so the toast is the check)
     h.get_by_role_and_label(Role::Tab, "RDPs").click();
     steps(&mut h, 6);
-    h.get_by_role_and_label(Role::Switch, "60 FPS In RDPs").scroll_to_me();
+    h.get_by_role_and_label(Role::Tab, "Lag And Picture").click();
     steps(&mut h, 4);
     h.get_by_role_and_label(Role::Switch, "60 FPS In RDPs").click();
     steps(&mut h, 30);
     assert!(h.query_by_label_contains("Reconnect Your RDPs").is_some(), "a switch changes Windows");
     save(&mut h, "rdp-lag");
-    h.get_by_role_and_label(Role::Button, "Make Every Account Never Expire").scroll_to_me();
+    h.get_by_role_and_label(Role::Tab, "Multiple RDPs").click();
     steps(&mut h, 4);
     h.get_by_role_and_label(Role::Button, "Make Every Account Never Expire").click();
     steps(&mut h, 30);
     assert!(h.query_by_label_contains("Never Expires").is_some(), "Never Expire ran");
 
     // RDPs: boosting size, a desktop shortcut, a new account typed in
-    h.get_by_role_and_label(Role::Tab, "RDPs").click();
-    steps(&mut h, 6);
+    save(&mut h, "rdp-service");
     h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();   // now its Undo, shown here too
     steps(&mut h, 30);
     assert!(!potato::power::read().updates_off && saved()["blockUpdates"] == false, "Undo turns updates back on");
+    h.get_by_role_and_label(Role::Tab, "Alts").click();
+    steps(&mut h, 4);
     h.get_all_by_role_and_label(Role::RadioButton, "Wide 1800x768").next().expect("Alt1's size").scroll_to_me();
     steps(&mut h, 4);
     h.get_all_by_role_and_label(Role::RadioButton, "Wide 1800x768").next().unwrap().click();

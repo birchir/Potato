@@ -225,15 +225,39 @@ pub fn local_minutes() -> u32 {
     t.wHour as u32 * 60 + t.wMinute as u32
 }
 
-/// Register a Task Scheduler task from its XML (Some), or remove it (None). True if it worked.
-pub fn set_task(name: &str, xml: Option<&str>) -> bool {
-    let Some(xml) = xml else { return run("schtasks", &["/Delete", "/TN", name, "/F"]) };
-    let file = std::env::temp_dir().join(format!("{name}.xml"));
-    // schtasks reads the file as UTF-16 with a byte-order mark
-    let utf16: Vec<u8> = [0xFF, 0xFE].into_iter().chain(xml.encode_utf16().flat_map(|u| u.to_le_bytes())).collect();
-    let ok = std::fs::write(&file, utf16).is_ok() && run("schtasks", &["/Create", "/TN", name, "/XML", &file.to_string_lossy(), "/F"]);
-    let _ = std::fs::remove_file(&file);
-    ok
+/// Whether a Task Scheduler task by this name is there.
+pub fn task_exists(name: &str) -> bool {
+    run("schtasks", &["/Query", "/TN", name])
+}
+
+pub fn delete_task(name: &str) {
+    if task_exists(name) {
+        run("schtasks", &["/Delete", "/TN", name, "/F"]);
+    }
+}
+
+/// Add Potato to Windows' startup programs for every user (Some: the command), or take it out (None). It shows in
+/// Task Manager's Startup tab and Settings > Apps > Startup, where it can be turned off.
+pub fn set_startup(command: Option<&str>) -> bool {
+    use windows::Win32::System::Registry::{KEY_SET_VALUE, REG_SZ, RegDeleteValueW, RegSetValueExW};
+    let mut key = HKEY::default();
+    unsafe {
+        if RegOpenKeyExW(HKEY_LOCAL_MACHINE, w!("SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Run"), None, KEY_SET_VALUE, &mut key).is_err() {
+            return false;
+        }
+        let ok = match command {
+            Some(c) => {
+                let v = std::ffi::OsStr::new(c).encode_wide_z();
+                RegSetValueExW(key, w!("Potato"), None, REG_SZ, Some(std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), v.len() * 2))).is_ok()
+            }
+            None => {
+                let _ = RegDeleteValueW(key, w!("Potato"));   // not there is fine
+                true
+            }
+        };
+        let _ = RegCloseKey(key);
+        ok
+    }
 }
 
 /// Run a Windows command without a console window; true if it worked.
@@ -361,11 +385,6 @@ pub fn command_line(pid: u32) -> Option<String> {
     }
 }
 
-/// Run a PowerShell command in its own visible window, for tools the user drives themselves.
-pub fn console(command: &str) -> bool {
-    std::process::Command::new("powershell").args(["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", command]).spawn().is_ok()
-}
-
 /// Open a Roblox join link in this session, as this user.
 pub fn launch(link: &str) -> bool {
     let link: Vec<u16> = link.encode_utf16().chain([0]).collect();
@@ -488,14 +507,13 @@ impl WideZ for std::ffi::OsStr {
 }
 
 /// Run a PowerShell script with no window. `env` carries values (like passwords) that mustn't show in the command
-/// line. The script goes in base64 so its quotes reach PowerShell as written. Ok(output), or Err(its first error).
+/// line. The script is passed as plain text: antivirus can read it. Ok(output), or Err(its first error).
 pub fn powershell(script: &str, env: &[(&str, &str)]) -> Result<String, String> {
     use std::os::windows::process::CommandExt;
     // progress bars (Expand-Archive, Unregister-ScheduledTask...) fail with no console window, and take the script down
     let script = format!("$ProgressPreference = 'SilentlyContinue'\n{script}");
-    let utf16: Vec<u8> = script.encode_utf16().flat_map(u16::to_le_bytes).collect();
     let out = std::process::Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", &crate::rdp::base64(&utf16)])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
         .envs(env.iter().copied()).creation_flags(0x0800_0000).output().map_err(|e| e.to_string())?;
     let text = |b: &[u8]| String::from_utf8_lossy(b).trim().to_string();
     if out.status.success() {

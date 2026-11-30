@@ -125,7 +125,8 @@ impl Default for Account {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    /// by Windows account SID; accounts not listed get `Account::default()`
+    /// by Windows account SID, or `roblox:<user id>` for one Roblox account's own CPU settings (see
+    /// `Engine::account_of`); accounts not listed get `Account::default()`
     pub accounts: BTreeMap<String, Account>,
     /// logical cores each client gets to itself (0 = off: Windows decides)
     pub cores_per_client: u32,
@@ -147,6 +148,8 @@ pub struct Config {
     pub block_updates: bool,
     /// Remote Desktop accounts opened when you sign in to Windows
     pub rdp_startup: Vec<String>,
+    /// the Windows user (SID) who picked them: they open in that login only
+    pub rdp_startup_user: String,
     /// Remote Desktop accounts that open at 1800x768 (the guide's size for boosting and Honeyday) instead of 1366x768
     pub rdp_wide: Vec<String>,
     /// turn the PC off at this time each day, "HH:MM" (empty = never)
@@ -175,10 +178,15 @@ impl Discord {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_wide: Vec::new(),
+            accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(),
             shutdown_at: String::new(), notify: true, discord: Discord { webhook: String::new(), screenshots: true },
         }
     }
+}
+
+/// The settings key for one Roblox account (by user id), next to the Windows accounts' SIDs.
+pub fn roblox_key(id: u64) -> String {
+    format!("roblox:{id}")
 }
 
 impl Config {
@@ -198,7 +206,7 @@ impl Config {
         }))).collect();
         serde_json::to_string_pretty(&json!({
             "accounts": accounts, "coresPerClient": self.cores_per_client, "helperCores": self.helper_cores, "trimMinutes": self.trim_minutes, "cleanAbove": self.clean_above,
-            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpWide": self.rdp_wide, "shutdownAt": self.shutdown_at, "notify": self.notify,
+            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "shutdownAt": self.shutdown_at, "notify": self.notify,
             "discord": { "webhook": self.discord.webhook, "screenshots": self.discord.screenshots },
         }))
         .unwrap()
@@ -243,6 +251,7 @@ impl Config {
             rdp_patched: v["rdpPatched"].as_bool().unwrap_or(d.rdp_patched),
             block_updates: v["blockUpdates"].as_bool().unwrap_or(d.block_updates),
             rdp_startup: names(&v["rdpStartup"]),
+            rdp_startup_user: v["rdpStartupUser"].as_str().unwrap_or_default().to_string(),
             rdp_wide: names(&v["rdpWide"]),
             shutdown_at: v["shutdownAt"].as_str().and_then(parse_time).map(format_time).unwrap_or_default(),
             notify: v["notify"].as_bool().unwrap_or(d.notify),
@@ -353,7 +362,7 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let mut c = Config { cores_per_client: 2, helper_cores: 3, trim_minutes: 0, clean_above: 85, restart_hours: 6, upload_kbps: 512, rdp_cpu_limit: 80, rdp_patched: true, block_updates: true, rdp_startup: vec!["Alt1".into()], rdp_wide: vec!["Alt2".into()],
+        let mut c = Config { cores_per_client: 2, helper_cores: 3, trim_minutes: 0, clean_above: 85, restart_hours: 6, upload_kbps: 512, rdp_cpu_limit: 80, rdp_patched: true, block_updates: true, rdp_startup: vec!["Alt1".into()], rdp_startup_user: "S-1-5-21-9".into(), rdp_wide: vec!["Alt2".into()],
                                 shutdown_at: "06:30".into(), notify: false, ..Config::default() };
         c.discord = Discord { webhook: "https://discord.com/api/webhooks/123/abc-DEF_9".into(), screenshots: false };
         c.account_mut("S-1-5-21-4").mute = true;

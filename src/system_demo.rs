@@ -49,18 +49,25 @@ pub fn relaunch_as_admin() -> bool {
 pub fn enable_privileges() {}
 
 pub fn clients() -> Vec<Client> {
-    ACCOUNTS.iter().enumerate().filter(|(_, a)| a.2 > 0).map(|(i, (name, session, mb))| Client {
+    let mut out: Vec<Client> = ACCOUNTS.iter().enumerate().filter(|(_, a)| a.2 > 0).map(|(i, (name, session, mb))| Client {
         pid: 1000 + i as u32, session: *session, sid: format!("S-1-5-21-{i}"), user: name.to_string(), ram: ram(*mb), started: i as u64,
         cpu_time: i as u64 * 1_000_000,
-    }).collect()
+    }).collect();
+    // Jay plays several Roblox accounts on the desktop with Roblox Account Manager: one client per log the demo
+    // left in Jay's Roblox\logs, started when its log was made (as a real client makes its log when it opens)
+    let logs = std::env::temp_dir().join("potato-demo").join("Jay").join("Roblox").join("logs");
+    let mut made: Vec<u64> = std::fs::read_dir(logs).into_iter().flatten().flatten()
+        .filter_map(|e| e.metadata().ok()?.created().ok()).map(crate::files::file_time).collect();
+    made.sort();
+    out.extend(made.into_iter().enumerate().map(|(i, started)| Client {
+        pid: 2000 + i as u32, session: 1, sid: "S-1-5-21-0".into(), user: "Jay".into(), ram: ram(420 + 30 * i as u64), started,
+        cpu_time: (i as u64 + 1) * 3_000_000,
+    }));
+    out
 }
 
 pub fn pids_named(_: &str) -> Vec<u32> {
     Vec::new()
-}
-
-pub fn console(_: &str) -> bool {
-    true
 }
 
 pub fn launch(_: &str) -> bool {
@@ -85,7 +92,7 @@ pub fn console_session() -> u32 {
     1
 }
 
-pub fn set_task(_: &str, _: Option<&str>) -> bool {
+pub fn set_startup(_: Option<&str>) -> bool {
     true
 }
 

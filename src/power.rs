@@ -79,17 +79,17 @@ mod imp {
     }
 
     pub fn read() -> State {
-        let fast = system::powershell("(Get-ItemProperty 'HKLM:\\SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Power').HiberbootEnabled", &[]);
         State {
             high_performance: is_high_performance(&out("powercfg", &["/getactivescheme"])),
             boost_off: boost_is_off(&out("powercfg", &["/qh", "SCHEME_CURRENT", "SUB_PROCESSOR", "PERFBOOSTMODE"])).unwrap_or(false),
-            fast_startup_off: fast.is_ok_and(|v| v.trim() == "0"),
+            fast_startup_off: reg_dword(&out("reg", &["query", POWER, "/v", "HiberbootEnabled"])) == Some(0),
             updates_off: updates_off(),
             smooth_rdp: [(TS, "ImageQuality", 3), (TS, "MaxCompressionLevel", 2), (TS_CLIENT, "fClientDisableUDP", 1)]
                 .iter().all(|(k, v, want)| reg_dword(&out("reg", &["query", k, "/v", v])) == Some(*want)),
         }
     }
 
+    const POWER: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power";
     /// Remote Desktop's own policies (what Group Policy's Remote Desktop Services pages set)
     const TS: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
     const TS_CLIENT: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\Client";
@@ -150,7 +150,7 @@ if ($LASTEXITCODE -ne 0) {
                 system::powershell(PLAN, &[("POTATO_PLAN", if on { HIGH } else { BALANCED })]).is_ok() && (!boost_off || set_boost(true))
             }
             Item::BoostOff => set_boost(on),
-            Item::FastStartupOff => system::run("reg", &["add", r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power", "/v", "HiberbootEnabled",
+            Item::FastStartupOff => system::run("reg", &["add", POWER, "/v", "HiberbootEnabled",
                                                       "/t", "REG_DWORD", "/d", if on { "0" } else { "1" }, "/f"]),
             Item::UpdatesOff => set_updates(on),
             Item::SmoothRdp => set_smooth_rdp(on),

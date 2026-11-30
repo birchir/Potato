@@ -30,9 +30,9 @@ pub fn config_path() -> PathBuf {
     base.join("Potato").join("settings.json")
 }
 
-/// Potato's own copy next to its settings, which the logon tasks run (helper.rs install keeps it current).
+/// Potato's own copy, which Windows opens in every login (helper.rs install keeps it current).
 pub fn installed_exe() -> PathBuf {
-    config_path().with_file_name("Potato.exe")
+    std::env::var_os("ProgramFiles").map(PathBuf::from).unwrap_or_else(std::env::temp_dir).join("Potato").join("Potato.exe")
 }
 
 /// Where an account's settings stand.
@@ -77,6 +77,9 @@ pub struct Engine {
     pub cpu_pct: HashMap<u32, f32>,
     /// restarts and crash rejoins per account, for the report
     pub restarts: HashMap<String, u32>,
+    /// the Roblox user id each client plays as (PID -> id), from its log; several Roblox accounts can share
+    /// one Windows user (Roblox Account Manager), and each can have its own CPU settings
+    pub roblox_ids: HashMap<u32, u64>,
     /// what each client's CPU settings were last set to, so they're only set again when something changes
     cpu_set: HashMap<u32, (Priority, Option<u64>, bool)>,
     /// cores set on each Remote Desktop window and macro (None: every core)
@@ -127,9 +130,15 @@ impl Default for Engine {
 
 impl Engine {
     pub fn new() -> Engine {
+        let me = system::current_sid();
+        let mut config = std::fs::read_to_string(config_path()).map(|t| Config::from_json(&t)).unwrap_or_default();
+        if !config.rdp_startup.is_empty() && config.rdp_startup_user.is_empty() {
+            config.rdp_startup_user = me.clone();   // picked in an older Potato, which kept this in a scheduled task
+            let _ = std::fs::write(config_path(), config.to_json());
+        }
         Engine {
-            config: std::fs::read_to_string(config_path()).map(|t| Config::from_json(&t)).unwrap_or_default(),
-            me: system::current_sid(),
+            config,
+            me,
             clients: Vec::new(),
             profiles: system::profiles(),
             states: HashMap::new(),
@@ -142,7 +151,7 @@ impl Engine {
             rdp: Default::default(),
             note: String::new(),
             cpu_pct: HashMap::new(),
-            restarts: HashMap::new(),
+            restarts: HashMap::new(), roblox_ids: HashMap::new(),
             cpu_set: HashMap::new(),
             helper_set: HashMap::new(),
             cpu_seen: HashMap::new(),
@@ -225,6 +234,7 @@ impl Engine {
         self.memory = system::memory();
         // looked up again every tick: an alt's Roblox folder only appears after its first Roblox, often after Potato started
         self.profiles = system::profiles();
+        self.find_roblox_ids();
         let running: HashSet<&str> = self.clients.iter().map(|c| c.sid.as_str()).collect();
         for p in &self.profiles {
             let a = self.config.account(&p.sid);
@@ -291,6 +301,32 @@ impl Engine {
         }
     }
 
+    /// Read the Roblox user of each client that doesn't have one yet (it's in the log once the client joins a game).
+    fn find_roblox_ids(&mut self) {
+        let pids: HashSet<u32> = self.clients.iter().map(|c| c.pid).collect();
+        self.roblox_ids.retain(|pid, _| pids.contains(pid));
+        for c in &self.clients {
+            if self.roblox_ids.contains_key(&c.pid) {
+                continue;
+            }
+            // shortcut: the log is matched by start time, so two clients opened within the same second can swap
+            // names; matching by the log file the process holds open would fix that if it ever shows up
+            let id = self.profiles.iter().find(|p| p.sid == c.sid)
+                .and_then(|p| files::client_log(&p.local, c.started)).and_then(|log| files::log_user_id(&log));
+            if let Some(id) = id {
+                self.roblox_ids.insert(c.pid, id);
+            }
+        }
+    }
+
+    /// The settings a client runs with: its Roblox account's own CPU settings once someone set them, otherwise
+    /// its Windows account's. (FPS cap and graphics always come from the Windows account: Roblox keeps them in
+    /// one file per Windows user.)
+    pub fn account_of(&self, c: &Client) -> Account {
+        self.roblox_ids.get(&c.pid).and_then(|id| self.config.accounts.get(&config::roblox_key(*id)).cloned())
+            .unwrap_or_else(|| self.config.account(&c.sid))
+    }
+
     fn close_extras(&mut self) {
         let list: Vec<(&str, u32, u64)> = self.clients.iter().map(|c| (c.sid.as_str(), c.pid, c.started)).collect();
         let extra = config::extra_clients(&self.config, &list);
@@ -316,7 +352,7 @@ impl Engine {
         };
         let untouched = (Priority::Normal, None, false);
         for (i, c) in list.iter().enumerate() {
-            let a = self.config.account(&c.sid);
+            let a = self.account_of(c);
             let want = if a.on { (a.priority, masks.as_ref().map(|m| m[i]), a.efficiency) } else { untouched };
             let had = self.cpu_set.get(&c.pid).copied().unwrap_or(untouched);
             if want != had && system::set_cpu(c.pid, &Cpu { priority: want.0, cores: want.1, efficiency: want.2 }) {
@@ -337,7 +373,7 @@ impl Engine {
         self.helper_set.retain(|pid, _| helpers.contains(pid));
         // hard CPU caps: a job per capped client or Remote Desktop window; a lifted cap goes back to 100%
         let mut caps: Vec<(u32, u32)> = self.clients.iter().map(|c| {
-            let a = self.config.account(&c.sid);
+            let a = self.account_of(c);
             (c.pid, if a.on { a.cpu_limit } else { 0 })
         }).collect();
         caps.extend(system::pids_named("mstsc.exe").into_iter().map(|pid| (pid, self.config.rdp_cpu_limit)));
@@ -553,12 +589,12 @@ impl Engine {
         if mine.on && mine.plan.maximized {
             self.maximizer.tick();
         }
-        let wanted = self.profiles.iter().map(|p| self.config.account(&p.sid)).any(|a| a.on && a.plan.maximized);
+        let wanted = self.profiles.iter().map(|p| self.config.account(&p.sid)).any(|a| a.on && a.plan.maximized) || !self.config.rdp_startup.is_empty();
         if self.helper_installed != Some(wanted) {
             self.helper_installed = Some(wanted);
             if wanted {
                 if !helper::install() {
-                    self.note = "Couldn't Open Alts Maximized".into();
+                    self.note = "Couldn't Set Potato To Start In Your Alts".into();
                 }
             } else {
                 helper::uninstall();
@@ -583,6 +619,11 @@ impl Engine {
     pub fn trim_user(&mut self, user: &str) {
         let (_, freed) = self.trim_where(|c| c.user.eq_ignore_ascii_case(user));
         self.tell(true, freed.max(1), format!("Freed {} From {user}", gb(freed)));
+    }
+
+    pub fn trim_pid(&mut self, pid: u32, name: &str) {
+        let (_, freed) = self.trim_where(|c| c.pid == pid);
+        self.tell(true, freed.max(1), format!("Freed {} From {name}", gb(freed)));
     }
 
     fn trim_where(&mut self, pick: impl Fn(&Client) -> bool) -> (usize, u64) {

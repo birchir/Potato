@@ -92,8 +92,9 @@ macros ask for themselves. Leave Even Lower Graphics off on an account a macro r
   since Roblox ignores the rest. Your own flags stay. Roblox no longer accepts the old render-resolution flags, so
   Even Lower Graphics can't make the game pixelated.
 - **RDP logins:** Windows only lets a program move windows, play with audio and take screenshots in its own login. So
-  Potato copies itself to `C:\ProgramData\Potato` and adds a hidden logon task that runs `Potato.exe --helper` in
-  each login. The helper maximizes, mutes, counts freezes, takes screenshots and reopens clients there.
+  Potato keeps a copy in `C:\Program Files\Potato` and adds itself to Windows' startup programs (you can see it and turn
+  it off in Task Manager), which runs `Potato.exe --helper` in each login. The helper maximizes, mutes, counts freezes,
+  takes screenshots, reopens clients there and opens the alts you picked when you sign in.
 - **Restarts:** a public server comes from the client's own log (its last `Joining game` line, so teleports are
   followed), a private server from the link code in the command line it started with. The login ticket in that
   command line is never read out or stored. The helper then opens Roblox's own join link

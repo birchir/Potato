@@ -61,6 +61,11 @@ fn headshot(id: u64) -> Option<Vec<u8>> {
     std::fs::read(&cache).ok()   // offline: yesterday's picture beats none
 }
 
+/// The `Avatars` key of a Roblox account looked up by user id (Windows account names are the other keys).
+pub fn user_key(id: u64) -> String {
+    format!("#{id}")
+}
+
 #[derive(Default)]
 struct Found {
     username: String,
@@ -73,6 +78,26 @@ pub struct Avatars {
     found: Arc<Mutex<HashMap<String, Found>>>,
     asked: HashSet<String>,
     textures: HashMap<String, egui::TextureHandle>,
+    colors: HashMap<String, egui::Color32>,
+}
+
+/// The color that stands out in a picture: the average of its solid pixels, the colorful ones counting most, bright
+/// enough to see on black. A grey avatar stays grey.
+fn main_color(image: &egui::ColorImage) -> egui::Color32 {
+    let (mut sum, mut total) = ([0.0_f32; 3], 0.0);
+    for p in image.pixels.iter().filter(|p| p.a() > 200) {
+        let c = [p.r() as f32, p.g() as f32, p.b() as f32];
+        let spread = c.iter().copied().fold(0.0, f32::max) - c.iter().copied().fold(255.0, f32::min);
+        let w = 1.0 + spread * spread / 64.0;
+        for i in 0..3 {
+            sum[i] += c[i] * w;
+        }
+        total += w;
+    }
+    let max = sum.iter().copied().fold(0.0, f32::max) / f32::max(total, 1.0);
+    let k = if max > 0.0 { 200.0 / max } else { 0.0 } / f32::max(total, 1.0);   // the brightest channel at 200
+    let c = sum.map(|v| (v * k).round() as u8);
+    if max > 0.0 { egui::Color32::from_rgb(c[0], c[1], c[2]) } else { egui::Color32::from_gray(150) }
 }
 
 impl Avatars {
@@ -93,6 +118,26 @@ impl Avatars {
         }
     }
 
+    /// Look up Roblox accounts by user id (clients under one Windows user from Roblox Account Manager). Their
+    /// key for `username`/`texture` is `user_key(id)`.
+    pub fn load_ids(&mut self, ctx: &egui::Context, ids: impl IntoIterator<Item = u64>) {
+        for id in ids {
+            let key = user_key(id);
+            if !self.asked.insert(key.clone()) {
+                continue;
+            }
+            let (found, ctx) = (self.found.clone(), ctx.clone());
+            std::thread::spawn(move || {
+                let username = crate::engine::fetch(&format!("https://users.roblox.com/v1/users/{id}"), 15)
+                    .and_then(|j| serde_json::from_slice::<Value>(&j).ok()).and_then(|v| v["name"].as_str().map(String::from));
+                let Some(username) = username else { return };
+                let image = headshot(id).and_then(|b| decode(&b));
+                found.lock().unwrap().insert(key, Found { username, image });
+                ctx.request_repaint();
+            });
+        }
+    }
+
     /// The Roblox username signed in on this Windows account, once known.
     pub fn username(&self, name: &str) -> Option<String> {
         self.found.lock().unwrap().get(&name.to_lowercase()).map(|f| f.username.clone()).filter(|u| !u.is_empty())
@@ -104,15 +149,31 @@ impl Avatars {
             return Some(t.clone());
         }
         let image = self.found.lock().unwrap().get_mut(&key)?.image.take()?;
+        self.colors.insert(key.clone(), main_color(&image));
         let t = ctx.load_texture(format!("avatar-{key}"), image, egui::TextureOptions::LINEAR);
         self.textures.insert(key, t.clone());
         Some(t)
+    }
+
+    /// The avatar's own color, once it's loaded (after `texture`).
+    pub fn color(&self, name: &str) -> Option<egui::Color32> {
+        self.colors.get(&name.to_lowercase()).copied()
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn picks_the_standout_color() {
+        let mut img = egui::ColorImage::filled([4, 4], egui::Color32::from_gray(90));
+        assert_eq!(main_color(&img), egui::Color32::from_gray(200), "grey stays grey, made bright enough");
+        img.pixels[..4].fill(egui::Color32::from_rgb(220, 30, 30));
+        let c = main_color(&img);
+        assert!(c.r() > c.g() + 60 && c.r() > c.b() + 60, "a little red beats a lot of grey: {c:?}");
+        assert_eq!(main_color(&egui::ColorImage::filled([2, 2], egui::Color32::TRANSPARENT)), egui::Color32::from_gray(150));
+    }
 
     #[test]
     fn reads_roblox_files() {
