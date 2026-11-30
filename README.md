@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot.png" width="820" alt="The Potato window: the Overview, with your accounts down the left and a live picture of every alt">
+  <img src="assets/screenshot.png" width="820" alt="The Potato window: the Overview, with a live picture of every alt, CPU and RAM graphs, and who is playing what">
 </p>
 
 Potato is one small Windows app that turns every Roblox client on your PC down to the minimum: lowest graphics, the
@@ -47,7 +47,7 @@ Closing the window keeps Potato running in the tray. New versions install themse
 | **Lowest graphics and an FPS cap** | Uses Roblox's own Graphics Quality and Maximum Frame Rate settings, per account, and puts them back every time Roblox rewrites them. |
 | **Even Lower Graphics** | Every Fast Flag Roblox still accepts that lowers quality: lowest textures, no grass, blockier shapes, a gray sky and frozen lighting. |
 | **Free RAM** | Moves RAM Roblox isn't using out of the way, on a timer or a click, and clears the files Windows keeps in RAM when it gets full. |
-| **Live previews** | The Overview shows every RDP and Roblox window live, in Small, Medium or Large, with its RAM and CPU. Click one to go to it (or open it, if it's a closed alt). Every account shows its Roblox avatar. |
+| **Live previews** | The Overview shows every RDP and Roblox window live, in Small, Medium or Large, with its RAM and CPU. Click one to go to it. Closed alts open with one click, and the PC's CPU and RAM are graphed under them. Every account shows its Roblox avatar. |
 | **CPU control** | Priority, a hard CPU limit per client, its own CPU cores and Windows 11 Efficiency Mode. RDPs and AutoHotkey can get their own cores, away from Roblox. |
 | **Optimize** | One Optimize Now button turns on Windows' High Performance plan, CPU boost off, Fast Startup off, freeing Roblox's RAM every 5 minutes, separate CPU cores for RDPs and Smoother RDPs (Windows' Remote Desktop picture and connection settings for laggy alts). Each one has its own switch to turn it back off. |
 | **Stop Windows Updates** | Stops Windows updating and restarting by itself, so an update can't undo alts signing in together, and keeps it stopped. The Microsoft Store can't install or update apps until you undo it. |
@@ -118,5 +118,5 @@ The settings logic is plain Rust and its tests run on any OS. Off Windows the ap
 
 ## License
 
-MIT. Not affiliated with Roblox Corporation. Geist font by Vercel, under the SIL Open Font License
+MIT. Not affiliated with Roblox Corporation. Poppins and Geist fonts, under the SIL Open Font License. Phosphor icons, under the MIT License
 (`assets/fonts/OFL.txt`).

@@ -1,6 +1,5 @@
-//! The window: a sidebar on the left (the pages, every account, then the PC's live numbers and the actions for every
-//! Roblox, always in reach), and the page. The look lives in widgets.rs;
-//! all the work happens in engine.rs. Closing the window hides it to the tray.
+//! The window: a rail of round buttons on the left (the pages, and your own account) and the page. The look lives in
+//! widgets.rs; all the work happens in engine.rs. Closing the window hides it to the tray.
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -40,12 +39,12 @@ enum Page {
 
 /// The smallest each live picture on the Overview may be at each size, in points: as many fit across as can,
 /// then they stretch to fill the row.
-const SMALL: u32 = 200;
-const MEDIUM: u32 = 280;
-const LARGE: u32 = 400;
+const SMALL: u32 = 190;
+const MEDIUM: u32 = 290;
+const LARGE: u32 = 480;
 
-/// the sidebar's width
-const SIDE: f32 = 248.0;
+/// the rail's width, with the space around it
+const SIDE: f32 = 88.0;
 
 pub struct App {
     engine: Arc<Mutex<Engine>>,
@@ -69,14 +68,20 @@ pub struct App {
     toast: Option<(String, f64)>,
     /// Windows' power and update settings as last read (None until the first read is back)
     power: Arc<Mutex<Option<crate::power::State>>>,
-    /// the live pictures' size on the Overview (SMALL, MEDIUM or LARGE)
-    tile_w: u32,
+    /// the live pictures' size on the Overview (SMALL, MEDIUM or LARGE), once picked
+    tile_w: Option<u32>,
     avatars: crate::avatars::Avatars,
     /// the part of the RDPs and Performance pages showing
     rdp_tab: usize,
     perf_tab: usize,
+    /// the boxes for a new alt are open
+    adding: bool,
     /// when the page last changed (the window's own clock), so the new one fades in
     page_at: f64,
+    /// the PC's CPU and RAM for the Overview's graphs
+    live: crate::live::Live,
+    /// the window was made to fit the screen
+    fitted: bool,
     /// the window, so the tray can show it again (None off Windows: closing then really closes)
     #[cfg_attr(not(windows), allow(dead_code))]
     hwnd: Option<isize>,
@@ -115,11 +120,14 @@ impl App {
             busy: Arc::default(),
             toast: None,
             power: Arc::default(),
-            tile_w: MEDIUM,
+            tile_w: None,
             avatars: Default::default(),
             rdp_tab: 0,
             perf_tab: 0,
+            adding: false,
             page_at: 0.0,
+            live: crate::live::start(),
+            fitted: false,
             thumbs: crate::preview::Thumbs::new(hwnd),
             wins: Vec::new(),
             wins_at: None,
@@ -187,6 +195,16 @@ impl eframe::App for App {
         }
         self.avatars.load(ui.ctx(), e.profiles.iter().map(|p| (p.name.clone(), p.local.clone())));
         self.avatars.load_ids(ui.ctx(), e.roblox_ids.values().copied());
+        self.avatars.load_games(ui.ctx(), e.games.values().copied());
+        if !self.fitted && let Some(screen) = ui.input(|i| i.viewport().monitor_size) {
+            self.fitted = true;   // a small screen would hide the window's bottom
+            let (now, most) = (ui.ctx().content_rect().size(), screen - vec2(16.0, 88.0));   // the taskbar and the title bar
+            if now.y > most.y || now.x > most.x {
+                let size = now.min(most).max(vec2(900.0, 600.0));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::InnerSize(size));
+                ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(((screen.x - size.x) / 2.0).max(0.0), 0.0)));
+            }
+        }
         let page_before = self.page.clone();
         ui.input(|i| {   // Ctrl+1 to Ctrl+5: the pages, in the sidebar's order
             use egui::Key::*;
@@ -195,12 +213,20 @@ impl eframe::App for App {
                 self.page = page;
             }
         });
+        ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, CANVAS);   // shows between the panels
         egui::Panel::left("side").exact_size(SIDE).resizable(false).show_separator_line(false)
-            .frame(Frame::new().fill(PANEL).inner_margin(Margin { left: 12, right: 12, top: 18, bottom: 12 }))
-            .show(ui, |ui| self.sidebar(ui, &e));
+            .frame(Frame::new().fill(CANVAS)).show(ui, |ui| self.rail(ui, &e));
         egui::CentralPanel::default().frame(Frame::new().fill(CANVAS)).show(ui, |ui| {
-            let edge = ui.max_rect();
-            ui.painter().vline(edge.left(), edge.y_range(), Stroke::new(1.0, LINE));
+            if matches!(self.page, Page::Accounts | Page::Account(_)) {
+                let full = ui.available_rect_before_wrap();
+                let inner = egui::Rect::from_min_max(full.min + vec2(8.0, 22.0), full.max - vec2(12.0, 12.0));
+                ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    self.banner(ui, &e);
+                    self.accounts_page(ui, &mut e);
+                });
+                return;
+            }
             egui::ScrollArea::vertical().id_salt(("page", std::mem::discriminant(&self.page))).auto_shrink(false).show(ui, |ui| {
                 // the new page fades and rises in
                 let t = ((ui.input(|i| i.time) - self.page_at) as f32 / dur(0.18).max(0.001)).clamp(0.0, 1.0);
@@ -208,19 +234,18 @@ impl eframe::App for App {
                     ui.ctx().request_repaint();
                 }
                 let ease = egui::emath::easing::cubic_out(t);
-                ui.set_opacity(0.25 + 0.75 * ease);
+                ui.set_opacity(0.2 + 0.8 * ease);
                 // settings don't stretch across a wide screen, they sit in its middle; the live pictures may
-                let most = if matches!(self.page, Page::Overview) { 1800.0 } else { 1120.0 };
-                let side = ((ui.available_width() - most) / 2.0).max(32.0);
+                let most = if matches!(self.page, Page::Overview | Page::RemoteDesktop) { 1800.0 } else { 1120.0 };
+                let over = (ui.available_width() - most).max(0.0);   // every page starts at the rail
                 let full = ui.available_rect_before_wrap();
-                let inner = egui::Rect::from_min_max(egui::pos2(full.left() + side, full.top() + 28.0 + (1.0 - ease) * 8.0), egui::pos2(full.right() - side, full.bottom()));
+                let inner = egui::Rect::from_min_max(egui::pos2(full.left() + 8.0, full.top() + 22.0 + (1.0 - ease) * 10.0), egui::pos2(full.right() - over - 22.0, full.bottom()));
                 ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
                     ui.spacing_mut().item_spacing.y = 6.0;
                     self.banner(ui, &e);
                     match self.page.clone() {
                         Page::Overview => self.overview_page(ui, &mut e),
-                        Page::Accounts => self.accounts_page(ui, &mut e),
-                        Page::Account(sid) => self.account_page(ui, &mut e, &sid),
+                        Page::Accounts | Page::Account(_) => {}
                         Page::RemoteDesktop => self.rdp_page(ui, &mut e),
                         Page::Performance => self.performance_page(ui, &mut e),
                         Page::Settings => self.settings_page(ui, &mut e),
@@ -241,128 +266,67 @@ impl eframe::App for App {
         }
         self.thumbs.end_frame();   // pictures not drawn this frame (another page, scrolled away) go
         self.draw_toast(ui.ctx());
+        focus_ring(ui.ctx());
         if e.config != before {
             e.changed();
         }
     }
 }
 
-/// Two columns side by side on a wide page, one under the other on a narrow one.
-fn columns(ui: &mut Ui, body: impl FnOnce(&mut [Ui])) {
-    let n = if ui.available_width() >= 820.0 { 2 } else { 1 };
-    ui.scope(|ui| {
-        let gap = std::mem::replace(&mut ui.spacing_mut().item_spacing.x, 16.0);
-        ui.columns(n, |cols| {
-            for c in cols.iter_mut() {
-                c.spacing_mut().item_spacing.x = gap;
-            }
-            body(cols)
-        });
-    });
-}
-
-/// The column for the `i`th of two blocks: side by side, or both in the one column.
-fn col(cols: &mut [Ui], i: usize) -> &mut Ui {
-    let n = cols.len();
-    &mut cols[i.min(n - 1)]
-}
-
 fn plural(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-/// A fixed-width spot in a list row, so every row's columns line up.
-fn cell(ui: &mut Ui, w: f32, body: impl FnOnce(&mut Ui)) {
-    ui.allocate_ui_with_layout(vec2(w, 36.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-        ui.set_width(w);
-        body(ui);
-    });
-}
-
 impl App {
-    fn sidebar(&mut self, ui: &mut Ui, e: &Engine) {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.horizontal(|ui| {
-            ui.add_space(8.0);
-            logo(ui, 1.6);
-            ui.add_space(2.0);
-            ui.label(semi("Potato", 17.0).color(TEXT));
-        });
-        ui.add_space(18.0);
+    /// The rail: the logo, the pages, and at the bottom the settings and your own account.
+    fn rail(&mut self, ui: &mut Ui, e: &Engine) {
+        let full = ui.max_rect();
+        let rail = egui::Rect::from_min_max(full.min + vec2(12.0, 12.0), egui::pos2(full.left() + 76.0, full.bottom() - 12.0));
+        ui.painter().rect_filled(rail, 32.0, CARD);
+        ui.painter().rect_stroke(rail, 32.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(rail.shrink2(vec2(0.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Center)));
+        ui.spacing_mut().item_spacing.y = 4.0;
+        let (spot, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
+        ui.painter().circle_filled(spot.center(), 21.0, TEXT);
+        logo(ui.painter(), spot.center(), 1.8);
+        ui.add_space(12.0);
         let rdp_warn = e.rdp.lock().unwrap().reverted(e.config.rdp_patched);
+        let here = if matches!(self.page, Page::Account(_)) { Page::Accounts } else { self.page.clone() };
         let pages = [
-            (Icon::Grid, "Overview", Page::Overview, false),
+            (Icon::Home, "Overview", Page::Overview, false),
             (Icon::People, "Accounts", Page::Accounts, false),
-            (Icon::Monitor, "RDPs", Page::RemoteDesktop, rdp_warn),
-            (Icon::Bolt, "Performance", Page::Performance, false),
-            (Icon::Sliders, "Settings", Page::Settings, false),
+            (Icon::Desktop, "RDPs", Page::RemoteDesktop, rdp_warn),
+            (Icon::Gauge, "Performance", Page::Performance, false),
         ];
         for (kind, name, page, alert) in pages {
-            if nav_item(ui, kind, name, self.page == page, alert).clicked() {
+            if rail_item(ui, kind, name, here == page, alert).clicked() {
                 self.page = page;
             }
         }
-        let foot = 176.0;
-        let all = ui.max_rect();
-        if !e.profiles.is_empty() {
-            ui.add_space(18.0);
-            ui.horizontal(|ui| {
-                ui.add_space(9.0);
-                ui.label(RichText::new("Your Accounts").size(12.5).color(FAINT));
-            });
-            ui.add_space(2.0);
-            let room = (all.bottom() - foot - ui.cursor().top()).max(40.0);
-            egui::ScrollArea::vertical().id_salt("side-accounts").max_height(room).show(ui, |ui| {
-                for p in &e.profiles {
-                    let ram: u64 = e.clients.iter().filter(|c| c.sid == p.sid).map(|c| c.ram).sum();
-                    let live = e.clients.iter().any(|c| c.sid == p.sid);
-                    let pic = self.avatars.texture(ui.ctx(), &p.name);
-                    if nav_account(ui, pic.as_ref(), &p.name, live.then(|| gb(ram)), self.page == Page::Account(p.sid.clone())).clicked() {
-                        self.page = Page::Account(p.sid.clone());
-                    }
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.y = 6.0;
+            if let Some(me) = e.profiles.iter().find(|p| p.sid == e.me) {
+                let pic = self.avatars.texture(ui.ctx(), &me.name);
+                let (r, resp) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Your Account"));
+                paint_avatar(ui.painter(), pic.as_ref(), &me.name, r.center(), 40.0, false, CARD);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&me.name).clicked() {
+                    self.page = Page::Account(me.sid.clone());
                 }
-            });
-        }
-        let foot = egui::Rect::from_min_max(egui::pos2(all.left(), all.bottom() - foot), all.max);
-        ui.painter().hline(foot.x_range().expand(12.0), foot.top(), Stroke::new(1.0, LINE));
-        ui.scope_builder(egui::UiBuilder::new().max_rect(foot.shrink2(vec2(6.0, 0.0))), |ui| self.pc_panel(ui, e));
-    }
-
-    /// The PC's live numbers and the actions for every Roblox, at the bottom of the sidebar on every page.
-    fn pc_panel(&mut self, ui: &mut Ui, e: &Engine) {
-        ui.add_space(12.0);
-        let (used, total) = e.memory;
-        // counts to the new value instead of jumping (follow through)
-        let shown = ui.ctx().animate_value_with_time(egui::Id::unique("ram-used"), used as f32, dur(0.6));
-        meter(ui, "RAM", &format!("{} / {}", gb(shown as u64), gb(total)), if total > 0 { used as f32 / total as f32 } else { 0.0 });
-        let cpu = roblox_cpu(e);
-        meter(ui, "Roblox CPU", &format!("{cpu:.0}%"), cpu / 100.0);
-        ui.add_space(4.0);
-        let busy = *self.busy.lock().unwrap();
-        ui.spacing_mut().item_spacing.x = 6.0;
-        let w = ui.available_width();
-        if button_w(ui, "Free Roblox RAM", busy == Some("trim"), true, w).on_hover_text("Frees the RAM every Roblox isn't using right now").clicked() {
-            self.run_action("trim", ui.ctx(), |e| e.trim_all(true));
-        }
-        ui.add_space(4.0);
-        let armed = self.confirm_restart.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
-        ui.horizontal(|ui| {
-            if armed {
-                ui.ctx().request_repaint_after(Duration::from_millis(250));
-                if button_w(ui, "Click Again To Restart", busy == Some("restart"), false, w).clicked() {
-                    self.confirm_restart = None;
-                    self.run_action("restart", ui.ctx(), |e| e.restart_clients());
-                }
-                return;
             }
-            let half = (w - 6.0) / 2.0;
-            if button_w(ui, "Free PC RAM", busy == Some("clean"), false, half - 6.0).on_hover_text("Clears files Windows keeps in RAM just in case").clicked() {
-                self.run_action("clean", ui.ctx(), |e| e.clean(true));
-            }
-            if button_w(ui, "Restart Roblox", busy == Some("restart"), false, half + 6.0).on_hover_text("Closes every Roblox and opens each one again in the same server").clicked() {
-                self.confirm_restart = Some(Instant::now());
+            if rail_item(ui, Icon::Gear, "Settings", here == Page::Settings, false).clicked() {
+                self.page = Page::Settings;
             }
         });
+    }
+
+    /// What these clients are doing, in a few words: the game, how many are open, or closed.
+    fn playing(&self, e: &Engine, clients: &[&crate::system::Client]) -> String {
+        match clients {
+            [] => "Closed".into(),
+            [c] => e.games.get(&c.pid).and_then(|g| self.avatars.username(&crate::avatars::game_key(*g))).unwrap_or_else(|| "Playing".into()),
+            many => format!("{} Roblox Open", many.len()),
+        }
     }
 
     /// Results float up at the bottom and fade away (staging, exaggerated feedback).
@@ -376,15 +340,13 @@ impl App {
         }
         let come = egui::emath::easing::back_out((age / life).min(1.0));
         let go = 1.0 - ((age - show) / life).clamp(0.0, 1.0);
-        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, vec2(SIDE / 2.0, -24.0 + (1.0 - come) * 18.0))
+        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, vec2(SIDE / 2.0, -22.0 + (1.0 - come) * 18.0))
             .interactable(false).show(ctx, |ui| {
                 ui.set_opacity(come.min(1.0) * go);
-                Frame::new().fill(CARD_HI).stroke(Stroke::new(1.0, LINE_HI)).corner_radius(CornerRadius::same(9)).inner_margin(Margin::symmetric(16, 10))
+                Frame::new().fill(TEXT).corner_radius(CornerRadius::same(22)).inner_margin(Margin::symmetric(18, 4))
                     .shadow(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(140) }).show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            let (r, _) = ui.allocate_exact_size(vec2(8.0, 14.0), Sense::hover());
-                            ui.painter().circle_filled(r.center(), 3.5, GOOD);
-                            ui.add(egui::Label::new(RichText::new(text.as_str()).size(13.0).color(TEXT)).extend());   // one line, never squeezed by the window edge
+                            ui.add(egui::Label::new(semi(text, 13.5).color(CANVAS)).extend());   // one line, never squeezed by the window edge
                         });
                     });
             });
@@ -408,15 +370,18 @@ impl App {
 
     /// A message across the top of the page, with what to do about it.
     fn notice(ui: &mut Ui, warn: bool, title: &str, note: &str, buttons: impl FnOnce(&mut Ui)) {
-        Frame::new().fill(if warn { Color32::from_rgb(38, 18, 19) } else { CARD }).stroke(Stroke::new(1.0, if warn { BAD.gamma_multiply(0.6) } else { LINE_HI }))
-            .corner_radius(CornerRadius::same(10)).inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
+        Frame::new().fill(if warn { Color32::from_rgb(58, 26, 25) } else { CARD_HI })
+            .corner_radius(CornerRadius::same(ROUND)).inner_margin(Margin::symmetric(22, 14)).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 ui.horizontal(|ui| {
+                    let (r, _) = ui.allocate_exact_size(vec2(20.0, 20.0), Sense::hover());
+                    icon(ui.painter(), if warn { Icon::Warning } else { Icon::Update }, r.center(), 20.0, if warn { BAD } else { TEXT });
+                    ui.add_space(8.0);
                     ui.vertical(|ui| {
                         ui.set_max_width((ui.available_width() - 240.0).max(200.0));
                         ui.spacing_mut().item_spacing.y = 2.0;
-                        ui.label(semi(title, 13.5).color(TEXT));
-                        ui.label(RichText::new(note).size(12.5).color(DIM));
+                        ui.label(semi(title, 14.0).color(TEXT));
+                        ui.label(small(note));
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
                 });
@@ -470,7 +435,7 @@ impl App {
         let mut go = false;
         Self::notice(ui, true, "A Windows Update Turned Off Multiple RDPs", note, |ui| {
             if fits {
-                if button(ui, if r.busy == Some("patch") { "Turning On" } else { "Turn It Back On" }, r.busy == Some("patch"), true).clicked() {
+                if button(ui, None, if r.busy == Some("patch") { "Turning On" } else { "Turn It Back On" }, r.busy == Some("patch"), true).clicked() {
                     engine::refresh_rdp(e.rdp.clone(), Some("patch"), crate::rdp::patch);
                 }
             } else if page != Page::RemoteDesktop && action(ui, "Go To RDPs", false).clicked() {
@@ -481,6 +446,69 @@ impl App {
             self.page = Page::RemoteDesktop;
         }
     }
+}
+
+/// Who the details are about: avatar, name and what's under it, with the switch or button on the right.
+fn account_head(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, who: &str, live: bool, right: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        avatar(ui, pic, name, 52.0, live, CARD);
+        ui.add_space(6.0);
+        ui.vertical(|ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(3.0);
+            ui.label(semi(name, 20.0).color(TEXT));
+            ui.label(RichText::new(who).size(13.0).color(FAINT));
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
+    });
+    ui.add_space(12.0);
+}
+
+/// A line across the details, with room around it.
+fn split(ui: &mut Ui) {
+    ui.add_space(8.0);
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(r.expand2(vec2(22.0, 0.0)).x_range(), r.center().y, Stroke::new(1.0, LINE));
+    ui.add_space(10.0);
+}
+
+/// A page with its sections down the left and the chosen one's settings beside them.
+fn split_page(ui: &mut Ui, section: &mut usize, names: &[&str], body: impl FnOnce(&mut Ui, usize)) {
+    let avail = ui.available_width();
+    let side = (avail * 0.2).clamp(140.0, 220.0);
+    ui.horizontal_top(|ui| {
+        ui.spacing_mut().item_spacing.x = GAP;
+        ui.vertical(|ui| {
+            ui.set_width(side);
+            ui.add_space(10.0);
+            sections(ui, section, names);
+        });
+        ui.vertical(|ui| {
+            ui.set_width(avail - side - GAP);
+            body(ui, *section);
+        });
+    });
+}
+
+/// The CPU settings of a Windows account or of one Roblox account.
+fn cpu_rows(ui: &mut Ui, a: &mut crate::config::Account) {
+    row(ui, Icon::Trend, "Priority", "Low keeps the rest of your PC smooth", |ui, id| {
+        segmented(ui, id, &mut a.priority, &Priority::ALL.map(|p| (p, p.label())));
+    });
+    row(ui, Icon::Chip, "Max CPU", "Of the whole PC. Empty for no limit", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
+    switch_row(ui, Icon::Leaf, "Efficiency Mode", "Windows 11 runs Roblox slower to save CPU. Can lower FPS, so it's best for alts", &mut a.efficiency);
+}
+
+/// What a page says when it has nothing to list.
+fn empty(ui: &mut Ui, kind: Icon, title: &str, note: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(20.0);
+        lead_icon(ui, kind, 24.0);
+        ui.add_space(4.0);
+        ui.label(semi(title, 14.5).color(TEXT));
+        ui.label(small(note));
+        ui.add_space(20.0);
+    });
 }
 
 /// Every Roblox's CPU use together, in percent of the whole PC.
@@ -537,94 +565,168 @@ struct Tile {
     user: Option<String>,
     /// one Roblox window on this desktop: its own RAM, CPU and Free RAM (several can share a Windows user)
     pid: Option<u32>,
-    /// the avatar's key: the Windows user, or the Roblox account once its id is known
-    pic: String,
-    rdp: Option<String>,
 }
 
 impl App {
-    /// What's using the PC's RAM, a live picture of every Remote Desktop and Roblox window, then RAM over time.
+    /// A dashboard: the numbers, every window live, the PC's graph, the silver card with the actions, and who's playing.
     fn overview_page(&mut self, ui: &mut Ui, e: &mut Engine) {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
+        let me = e.profiles.iter().find(|p| p.sid == e.me).map(|p| format!(", {}", p.name)).unwrap_or_default();
+        let part = match crate::system::local_minutes() / 60 { 5..12 => "morning", 12..18 => "afternoon", _ => "evening" };
+        page_head(ui, &format!("Good {part}{me}"), "Here's how Roblox is running on this PC", |ui| {
+            let busy = *self.busy.lock().unwrap();
+            let armed = self.confirm_restart.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+            if button(ui, Some(Icon::Restart), if armed { "Click Again To Restart" } else { "Restart Roblox" }, busy == Some("restart"), false)
+                .on_hover_text("Closes every Roblox and opens each one again in the same server").clicked() {
+                if armed {
+                    self.confirm_restart = None;
+                    self.run_action("restart", ui.ctx(), |e| e.restart_clients());
+                } else {
+                    self.confirm_restart = Some(Instant::now());
+                }
+            }
+            if armed {
+                ui.ctx().request_repaint_after(Duration::from_millis(250));
+            }
+        });
+        let avail = ui.available_width();
+        if avail < 840.0 {
+            self.numbers(ui, e);
+            self.silver_card(ui, e);
+            self.live_card(ui, e);
+            self.playing_card(ui, e);
+            self.graph_card(ui, e);
+            return;
+        }
+        let side = (avail * 0.26).clamp(308.0, 360.0);
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            ui.vertical(|ui| {
+                ui.set_width(avail - side - GAP);
+                self.numbers(ui, e);
+                self.live_card(ui, e);
+                self.graph_card(ui, e);
+            });
+            ui.vertical(|ui| {
+                ui.set_width(side);
+                self.silver_card(ui, e);
+                self.playing_card(ui, e);
+            });
+        });
+    }
+
+    fn numbers(&self, ui: &mut Ui, e: &Engine) {
+        let ram: u64 = e.clients.iter().map(|c| c.ram).sum();
+        let mut users: Vec<&str> = e.clients.iter().map(|c| c.sid.as_str()).collect();
+        users.sort();
+        users.dedup();
+        stats(ui, &[
+            Stat { name: "Roblox Open", value: e.clients.len().to_string(), note: format!("On {}", plural(users.len(), "account", "accounts")), icon: Icon::Windows },
+            Stat { name: "Roblox RAM", value: gb(ram), note: "All of them together".into(), icon: Icon::Ram },
+            Stat { name: "Roblox CPU", value: format!("{:.0}%", roblox_cpu(e)), note: "Of the whole PC".into(), icon: Icon::Chip },
+            Stat { name: "RAM Freed", value: gb(e.freed), note: "By Potato so far".into(), icon: Icon::Broom },
+        ], 150.0);
+    }
+
+    /// The PC's RAM, and the two ways to free it.
+    fn silver_card(&mut self, ui: &mut Ui, e: &Engine) {
+        let (used, total) = e.memory;
+        let busy = *self.busy.lock().unwrap();
+        // counts to the new value instead of jumping (follow through)
+        let shown = ui.ctx().animate_value_with_time(egui::Id::unique("ram-used"), used as f32, dur(0.6));
+        silver(ui, 188.0, |ui| {
+            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
+            let rect = ui.max_rect();
+            let ink = CANVAS;
+            ui.label(RichText::new("PC RAM In Use").size(13.5).color(ink));
+            ui.add_space(6.0);
+            ui.label(semi(&gb(shown as u64), 34.0).color(ink));
+            ui.label(RichText::new(format!("Of {}, {} free", gb(total), gb(total.saturating_sub(used)))).size(13.0).color(ink));
+            let bottom = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 38.0), rect.max);
+            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(bottom).layout(egui::Layout::left_to_right(egui::Align::Center)));
+            if solid(&mut ui, "Free Roblox RAM", busy == Some("trim")).on_hover_text("Frees the RAM every Roblox isn't using right now").clicked() {
+                self.run_action("trim", ui.ctx(), |e| e.trim_all(true));
+            }
+            if glass(&mut ui, "Free PC RAM", busy == Some("clean")).on_hover_text("Clears files Windows keeps in RAM just in case").clicked() {
+                self.run_action("clean", ui.ctx(), |e| e.clean(true));
+            }
+        });
+        ui.add_space(GAP - ui.spacing().item_spacing.y);
+    }
+
+    /// Every window live, and a button for each closed alt.
+    fn live_card(&mut self, ui: &mut Ui, e: &mut Engine) {
         let accounts = e.rdp.lock().unwrap().accounts.clone();
-        let rdps_open = self.wins.iter().filter(|w| matches!(w.kind, Kind::Rdp(_))).count();
-        let mut facts = vec![format!("{} Open", plural(e.clients.len(), "Roblox", "Roblox"))];
-        if !accounts.is_empty() {
-            facts.push(format!("{rdps_open} Of {} Open", plural(accounts.len(), "RDP", "RDPs")));
-        }
-        if e.freed > 0 {
-            facts.push(format!("Freed {} Since Potato Started", gb(e.freed)));
-        }
-        page_head(ui, "Overview", &facts.join(" · "), |_| {});
-        self.ram_hero(ui, e);
         // a tile per Remote Desktop alt (open or not), each other Remote Desktop window, then each Roblox window here
         let mut tiles: Vec<Tile> = accounts.iter().map(|n| Tile {
-            name: n.clone(), pic: n.clone(),
+            name: n.clone(),
             win: self.wins.iter().find(|w| w.kind == Kind::Rdp(n.clone())).cloned(),
-            user: Some(n.clone()), pid: None, rdp: Some(n.clone()),
+            user: Some(n.clone()), pid: None,
         }).collect();
         for w in &self.wins {
             if let Kind::Rdp(label) = &w.kind && !accounts.contains(label) {
-                tiles.push(Tile { name: label.clone(), pic: label.clone(), win: Some(w.clone()), user: Some(label.clone()), pid: None, rdp: None });
+                tiles.push(Tile { name: label.clone(), win: Some(w.clone()), user: Some(label.clone()), pid: None });
             }
         }
         for w in self.wins.iter().filter(|w| w.kind == Kind::Roblox) {
             let c = e.clients.iter().find(|c| c.pid == w.pid);
-            let (name, pic) = c.map_or(("Roblox".into(), String::new()), |c| self.client_name(e, c));
-            tiles.push(Tile { name, pic, win: Some(w.clone()), user: c.map(|c| c.user.clone()), pid: Some(w.pid), rdp: None });
+            let name = c.map_or("Roblox".into(), |c| self.client_name(e, c).0);
+            tiles.push(Tile { name, win: Some(w.clone()), user: c.map(|c| c.user.clone()), pid: Some(w.pid) });
         }
-        ui.horizontal(|ui| {
-            ui.label(semi("Live", 15.0).color(TEXT));
-            ui.add_space(4.0);
-            ui.label(small("Click a picture to go to that window"));
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let id = ui.scope_id().with("tile-size");
-                segmented(ui, id, &mut self.tile_w, &[(SMALL, "Small"), (MEDIUM, "Medium"), (LARGE, "Large")]);
-            });
-        });
-        ui.add_space(6.0);
-        if tiles.is_empty() {
-            card(ui, "", "", |ui| {
-                Frame::new().inner_margin(Margin::same(28)).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(semi("Nothing Open Yet", 14.0).color(TEXT));
-                        ui.label(small("Open Roblox, or add an alt on the RDPs page, and it shows up here live."));
-                    });
-                });
-            });
-            ui.add_space(12.0);
-            self.ram_card(ui, e);
-            return;
-        }
-        // pictures fill the row; each size has fewer across than the one below it, so all three always differ
-        let (gap, avail) = (14.0, ui.available_width());
-        let fit = |min: u32| (((avail + gap) / (min as f32 + gap)) as usize).max(1);
-        let small = fit(SMALL);
-        let medium = fit(MEDIUM).min(small - 1).max(1);
-        let cols = match self.tile_w {
-            SMALL => small,
-            MEDIUM => medium,
-            _ => fit(LARGE).min(medium - 1).max(1),
-        };
-        let w = ((avail - gap * (cols - 1) as f32) / cols as f32).floor();
+        // a closed alt is a button, not an empty box
+        let (tiles, closed): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().partition(|t| t.win.is_some());
         let mut act: Option<(&'static str, String)> = None;
-        for row in tiles.chunks(cols) {
-            ui.horizontal_top(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for t in row {
-                    if let Some(a) = self.tile(ui, e, t, w) {
-                        act = Some(a);
-                    }
+        let mut open = None;
+        // pictures fill the row; each size has fewer across than the one below it, so all three always differ
+        let (gap, avail) = (12.0, ui.available_width() - 44.0);
+        let fit = |min: u32| (((avail + gap) / (min as f32 + gap)) as usize).max(1);
+        let small = fit(SMALL).max(3);
+        let mut medium = fit(MEDIUM).min(small - 1).max(1);
+        let large = fit(LARGE).min(medium - 1).max(1);
+        if tiles.len() < medium {
+            medium = tiles.len().max(large + 1).min(medium);   // a few windows share the whole width
+        }
+        // until one is picked: the biggest that keeps every window in one row
+        let mut size = self.tile_w.unwrap_or(if tiles.len() > medium { SMALL } else { MEDIUM });
+        let cols = match size { SMALL => small, MEDIUM => medium, _ => large };
+        let mut picked = false;
+        let note = if tiles.is_empty() { "Nothing open right now".into() } else { format!("{} open, click one to go to it", plural(tiles.len(), "window", "windows")) };
+        card_with(ui, "Live Windows", &note, |ui| {
+            let id = ui.scope_id().with("tile-size");
+            picked = segmented(ui, id, &mut size, &[(SMALL, "Small"), (MEDIUM, "Medium"), (LARGE, "Large")]);
+        }, |ui| {
+            if tiles.is_empty() && closed.is_empty() {
+                empty(ui, Icon::Desktop, "Nothing Open Yet", "Open Roblox, or add an alt on the RDPs page, and it shows up here live");
+            }
+            let w = ((avail - gap * (cols - 1) as f32) / cols as f32).floor();
+            for (i, row) in tiles.chunks(cols).enumerate() {
+                if i > 0 {
+                    ui.add_space(gap - 4.0);   // the rows' own spacing makes up the rest
                 }
-            });
-            ui.add_space(gap);
+                ui.horizontal_top(|ui| {
+                    ui.spacing_mut().item_spacing.x = gap;
+                    for t in row {
+                        if let Some(a) = self.tile(ui, e, t, w) {
+                            act = Some(a);
+                        }
+                    }
+                });
+            }
+            if !closed.is_empty() {
+                ui.add_space(6.0);
+                ui.horizontal_wrapped(|ui| {
+                    for t in &closed {
+                        if button(ui, Some(Icon::Plus), &format!("Open {}", t.name), false, false).clicked() {
+                            open = Some(t.name.clone());
+                        }
+                    }
+                });
+            }
+        });
+        if picked {
+            self.tile_w = Some(size);
         }
         match act {
-            Some(("open", n)) => {
-                if let Err(m) = crate::rdp::open(&n, e.config.rdp_wide.contains(&n)) {
-                    e.note = m;
-                }
-            }
             Some(("trim", user)) => self.run_action("trim", ui.ctx(), move |e| e.trim_user(&user)),
             Some(("trim-pid", who)) => if let Some((pid, name)) = who.split_once(' ') && let Ok(pid) = pid.parse() {
                 let name = name.to_string();
@@ -632,80 +734,85 @@ impl App {
             },
             _ => {}
         }
-        ui.add_space(12.0);
-        self.ram_card(ui, e);
-    }
-
-    /// The PC's RAM as one bar: a slice for each Roblox, everything else, and what's free.
-    fn ram_hero(&mut self, ui: &mut Ui, e: &Engine) {
-        let (used, total) = e.memory;
-        let t = total.max(1) as f32;
-        let roblox: u64 = e.clients.iter().map(|c| c.ram).sum();
-        let mut clients: Vec<&crate::system::Client> = e.clients.iter().collect();
-        clients.sort_by_key(|c| std::cmp::Reverse(c.ram));
-        let named: Vec<(String, String)> = clients.iter().map(|c| self.client_name(e, c)).collect();
-        let pics: Vec<Option<egui::TextureHandle>> = named.iter().map(|(_, key)| self.avatars.texture(ui.ctx(), key)).collect();
-        let slices: Vec<Slice> = clients.iter().zip(&named).zip(&pics).map(|((c, (name, key)), pic)| Slice {
-            name: name.clone(), share: c.ram as f32 / t, text: gb(c.ram),
-            color: self.avatars.color(key).unwrap_or(FAINT), pic: pic.as_ref(),
-        }).collect();
-        let mut go = None;
-        card(ui, "", "", |ui| {
-            Frame::new().inner_margin(Margin { left: 22, right: 22, top: 18, bottom: 18 }).show(ui, |ui| {
-                let shown = ui.ctx().animate_value_with_time(egui::Id::unique("ram-hero"), used as f32, dur(0.6));
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 10.0;
-                    ui.label(semi(&gb(shown as u64), 40.0).color(TEXT));
-                    ui.vertical(|ui| {
-                        ui.add_space(20.0);
-                        ui.label(RichText::new(format!("of {} RAM in use", gb(total))).size(14.0).color(DIM));
-                    });
-                });
-                ui.add_space(10.0);
-                go = ram_map(ui, &slices, used.saturating_sub(roblox) as f32 / t);
-                ui.add_space(10.0);
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().interact_size.y = 16.0;
-                    ui.set_height(16.0);
-                    let mixed: Vec<Color32> = slices.iter().map(|s| s.color).take(4).collect();
-                    key(ui, if mixed.is_empty() { &[FAINT] } else { &mixed }, "Roblox", &gb(roblox));
-                    key(ui, &[LINE_HI], "Everything Else", &gb(used.saturating_sub(roblox)));
-                    key(ui, &[CARD_HI], "Free", &gb(total.saturating_sub(used)));
-                });
-            });
-        });
-        if let Some(c) = go.map(|i| clients[i]) {
-            self.page = Page::Account(e.roblox_ids.get(&c.pid).map_or_else(|| c.sid.clone(), |id| crate::config::roblox_key(*id)));
+        if let Some(n) = open && let Err(m) = crate::rdp::open(&n, e.config.rdp_wide.contains(&n)) {
+            e.note = m;
         }
     }
 
-    /// RAM over the last while: the whole PC and Roblox.
-    fn ram_card(&self, ui: &mut Ui, e: &Engine) {
+    /// The whole PC's CPU and RAM over the last minute, a graph each.
+    fn graph_card(&self, ui: &mut Ui, e: &Engine) {
         let (used, total) = e.memory;
+        let points = self.live.lock().unwrap().clone();
+        let now = Instant::now();
+        let of = |f: fn(&crate::live::Point) -> f32| -> Vec<(f32, f32)> { points.iter().map(|p| ((now - p.at).as_secs_f32(), f(p))).collect() };
+        let (cpu, ram) = (of(|p| p.cpu), of(|p| p.ram));
+        let last = cpu.last().map_or(0.0, |p| p.1) * 100.0;
         let roblox: u64 = e.clients.iter().map(|c| c.ram).sum();
-        let t = total.max(1) as f32;
-        let pc: Vec<f32> = e.history.iter().map(|s| s.pc_used as f32 / t).chain([used as f32 / t]).collect();
-        let rb: Vec<f32> = e.history.iter().map(|s| s.roblox as f32 / t).chain([roblox as f32 / t]).collect();
-        let span = e.history.first().map_or(0, |s| e.history.last().map_or(0, |l| l.at - s.at));
-        let note = if pc.len() < 3 { "Fills in while Potato runs".to_string() } else { format!("Last {} min", span / 60 + 1) };
-        card(ui, "RAM Over Time", &note, |ui| {
-            Frame::new().inner_margin(Margin::symmetric(22, 16)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    legend(ui, FAINT, "Whole PC");
-                    ui.add_space(10.0);
-                    legend(ui, TEXT, "Roblox");
+        let body = |ui: &mut Ui, at: usize| if at == 0 {
+            graph(ui, "CPU", &format!("{last:.0}%"), &format!("Roblox {:.0}%", roblox_cpu(e)), &cpu, crate::live::SPAN.as_secs_f32(), LIVE);
+        } else {
+            graph(ui, "RAM", &format!("{} / {}", gb(used), gb(total)), &format!("Roblox {}", gb(roblox)), &ram, crate::live::SPAN.as_secs_f32(), TEXT);
+        };
+        let w = ui.available_width();
+        if w < 620.0 {
+            card(ui, "", "", |ui| body(ui, 0));
+            card(ui, "", "", |ui| body(ui, 1));
+            return;
+        }
+        ui.horizontal_top(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for at in 0..2 {
+                ui.vertical(|ui| {
+                    ui.set_width((w - GAP) / 2.0);
+                    card(ui, "", "", |ui| body(ui, at));
                 });
-                ui.add_space(8.0);
-                chart(ui, vec2(ui.available_width(), 160.0), &[(&pc, FAINT), (&rb, TEXT)], |i| {
-                    let last = e.history.last().map_or(0, |l| l.at);
-                    let when = match e.history.get(i).map_or(0, |s| (last - s.at) / 60) { 0 => "Now".to_string(), m => format!("{m} min ago") };
-                    format!("{when}\nWhole PC: {}\nRoblox: {}", gb((pc[i] * t) as u64), gb((rb[i] * t) as u64))
-                });
-            });
+            }
         });
     }
 
-    /// One live tile. Returns what was clicked: ("open", alt) or ("trim", user).
+    /// Everyone playing, the heaviest first: a click opens its settings.
+    fn playing_card(&mut self, ui: &mut Ui, e: &Engine) {
+        let mut clients: Vec<&crate::system::Client> = e.clients.iter().collect();
+        clients.sort_by_key(|c| std::cmp::Reverse(c.ram));
+        card(ui, "Playing Now", "Click one to change its settings", |ui| {
+            if clients.is_empty() {
+                empty(ui, Icon::People, "Nobody Is Playing", "Each Roblox shows its game, RAM and CPU here");
+            }
+            for c in clients {
+                let (name, key) = self.client_name(e, c);
+                let doing = self.playing(e, &[c]);
+                let pic = self.avatars.texture(ui.ctx(), &key);
+                let mut job = egui::text::LayoutJob::default();
+                let bold = egui::TextFormat { font_id: semi_font(13.5), color: TEXT, ..Default::default() };
+                let plain = egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: DIM, ..Default::default() };
+                job.append(&name, 0.0, bold.clone());
+                if doing == "Playing" {
+                    job.append(" is open", 0.0, plain);
+                } else {
+                    job.append(" in ", 0.0, plain);
+                    job.append(&doing, 0.0, bold);
+                }
+                job.wrap.max_width = ui.available_width() - 56.0;
+                let says = ui.painter().layout_job(job);
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), says.size().y + 36.0), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} Settings")));
+                let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
+                let p = ui.painter();
+                p.rect_filled(rect.expand2(vec2(10.0, 0.0)), 16.0, CARD_HI.gamma_multiply(hover));
+                paint_avatar(p, pic.as_ref(), &name, egui::pos2(rect.left() + 20.0, rect.center().y), 40.0, true, CARD);
+                let y = rect.top() + 8.0;
+                let next = y + says.size().y + 1.0;
+                p.galley(egui::pos2(rect.left() + 54.0, y), says, TEXT);
+                let cpu = e.cpu_pct.get(&c.pid).copied().unwrap_or(0.0).max(0.0) + 0.0;
+                let on = if name == c.user { String::new() } else { format!(", on {}", c.user) };
+                p.text(egui::pos2(rect.left() + 54.0, next), egui::Align2::LEFT_TOP, format!("{}, {cpu:.0}% CPU{on}", gb(c.ram)), egui::FontId::proportional(12.5), FAINT);
+                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.page = Page::Account(e.roblox_ids.get(&c.pid).map_or_else(|| c.sid.clone(), |id| crate::config::roblox_key(*id)));
+                }
+            }
+        });
+    }
+
     /// A client's name and avatar key: its Roblox account once known (several can share a Windows user),
     /// otherwise its Windows user.
     fn client_name(&self, e: &Engine, c: &crate::system::Client) -> (String, String) {
@@ -714,6 +821,7 @@ impl App {
             .unwrap_or_else(|| (c.user.clone(), c.user.clone()))
     }
 
+    /// One live tile. Returns what was clicked: ("trim", user) or ("trim-pid", "pid name").
     fn tile(&mut self, ui: &mut Ui, e: &Engine, t: &Tile, w: f32) -> Option<(&'static str, String)> {
         let mut act = None;
         let pids: Vec<u32> = match (t.pid, &t.user) {
@@ -723,203 +831,177 @@ impl App {
         };
         let ram: u64 = e.clients.iter().filter(|c| pids.contains(&c.pid)).map(|c| c.ram).sum();
         let cpu: f32 = pids.iter().filter_map(|p| e.cpu_pct.get(p)).sum::<f32>().max(0.0) + 0.0;
-        let pic = self.avatars.texture(ui.ctx(), &t.pic);
-        Frame::new().fill(CARD).stroke(Stroke::new(1.0, LINE)).corner_radius(CornerRadius::same(12)).inner_margin(Margin::same(6)).show(ui, |ui| ui.vertical(|ui| {
-            let inner = w - 14.0;
-            ui.set_width(inner);
-            let (rect, resp) = ui.allocate_exact_size(vec2(inner, inner * 9.0 / 16.0), Sense::click());
-            resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("Picture Of {}", t.name)));
-            ui.painter().rect_filled(rect, 7.0, CANVAS);
-            match &t.win {
-                Some(win) if !win.minimized => {
-                    let ppp = ui.ctx().pixels_per_point();
-                    let px = |r: egui::Rect| [(r.left() * ppp) as i32, (r.top() * ppp) as i32, (r.right() * ppp) as i32, (r.bottom() * ppp) as i32];
-                    if !self.thumbs.show(win.hwnd, px(rect.shrink(1.0)), px(ui.clip_rect())) {
-                        centered_note(ui, rect, "Live Picture", "Shows here on Windows");
-                    }
+        let (rect, _) = ui.allocate_exact_size(vec2(w, ((w - 16.0) * 9.0 / 16.0).floor() + 52.0), Sense::hover());
+        let pic = egui::Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(w - 16.0, rect.height() - 52.0));
+        let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), pic.bottom()), rect.max);
+        let resp = ui.interact(pic, ui.scope_id().with(("tile", &t.name, t.pid)), Sense::click());
+        resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("Picture Of {}", t.name)));
+        ui.painter().rect_filled(rect, 18.0, WELL);
+        ui.painter().rect_filled(pic, 4.0, Color32::BLACK);
+        let word = match &t.win {
+            Some(win) if !win.minimized => {
+                let ppp = ui.ctx().pixels_per_point();
+                let px = |r: egui::Rect| [(r.left() * ppp) as i32, (r.top() * ppp) as i32, (r.right() * ppp) as i32, (r.bottom() * ppp) as i32];
+                if !self.thumbs.show(win.hwnd, px(pic), px(ui.clip_rect())) {
+                    crate::preview::stand_in(ui, &t.name, pic);
                 }
-                Some(_) => centered_note(ui, rect, "Minimized", "Click to show it"),
-                None if t.rdp.is_some() => centered_note(ui, rect, "Not Open", "Click to open it"),
-                None => centered_note(ui, rect, "Not Open", ""),
+                None
             }
-            if t.win.is_some() || t.rdp.is_some() {
-                let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
-                ui.painter().rect_stroke(rect, 6.0, Stroke::new(1.0, LINE.lerp_to_gamma(TEXT, hover * 0.6)), egui::StrokeKind::Inside);
-                if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    match (&t.win, &t.rdp) {
-                        (Some(win), _) => crate::preview::focus(win.hwnd),
-                        (None, Some(n)) => act = Some(("open", n.clone())),
-                        _ => {}
-                    }
+            _ => Some("Minimized"),
+        };
+        if let Some(word) = word {
+            ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, word, egui::FontId::proportional(13.0), FAINT);
+        }
+        let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
+        ui.painter().rect_stroke(rect, 18.0, Stroke::new(1.5, TEXT.gamma_multiply(hover)), egui::StrokeKind::Inside);
+        if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(win) = &t.win {
+            crate::preview::focus(win.hwnd);
+        }
+        {
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(16.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            ui.spacing_mut().item_spacing.x = 12.0;
+            if let Some(u) = &t.user && !pids.is_empty() {
+                if w > 180.0 && link(ui, "Free RAM").on_hover_text("Frees the RAM this Roblox isn't using right now").clicked() {
+                    act = Some(match t.pid {
+                        Some(pid) => ("trim-pid", format!("{pid} {}", t.name)),
+                        None => ("trim", u.clone()),
+                    });
+                }
+                ui.label(RichText::new(gb(ram)).size(13.0).color(TEXT));
+                if w > 250.0 {
+                    ui.label(RichText::new(format!("{cpu:.0}%")).size(13.0).color(DIM));
                 }
             }
-            let narrow = inner < 250.0;   // Small: the picture is the button, so the name gets the room
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(4.0);
-                avatar(ui, pic.as_ref(), &t.name, 34.0, !pids.is_empty(), CARD);
-                ui.vertical(|ui| {
-                    ui.set_max_width((inner - if narrow { 56.0 } else { 150.0 }).max(60.0));   // room for the button, never under it
-                    ui.spacing_mut().item_spacing.y = 1.0;
-                    ui.add(egui::Label::new(semi(&t.name, 14.0).color(TEXT)).truncate());
-                    let meta = if pids.is_empty() { "Roblox closed".to_string() } else { format!("{} · {cpu:.0}% CPU", gb(ram)) };
-                    ui.add(egui::Label::new(small(meta)).truncate());
-                });
-                if narrow {
-                    return;
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(n) = &t.rdp && t.win.is_none() {
-                        if primary(ui, "Open").clicked() {
-                            act = Some(("open", n.clone()));
-                        }
-                    } else if let Some(u) = &t.user && !pids.is_empty() && action(ui, "Free RAM", false).on_hover_text("Frees the RAM this Roblox isn't using right now").clicked() {
-                        act = Some(match t.pid {
-                            Some(pid) => ("trim-pid", format!("{pid} {}", t.name)),
-                            None => ("trim", u.clone()),
-                        });
-                    }
-                });
+            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+                ui.painter().circle_filled(dot.center(), 4.0, if pids.is_empty() { OFF } else { LIVE });
+                ui.add(egui::Label::new(semi(&t.name, 13.5).color(TEXT)).truncate());
             });
-            ui.add_space(2.0);
-        }));
+        }
         act
     }
 
-    /// Every Windows account with Roblox, and under each one its Roblox accounts when there are several (Roblox Account
-    /// Manager). A row opens its settings; its switch turns Potato on or off for it right here.
+    /// Like Linear: every account in a list on the left, grouped by what it's doing, and the chosen one's settings
+    /// beside it. An account's Roblox accounts come after it when there are several (Roblox Account Manager).
     fn accounts_page(&mut self, ui: &mut Ui, e: &mut Engine) {
-        page_head(ui, "Accounts", "Every Windows account on this PC with Roblox. Click one to change how Potato runs it", |_| {});
-        if e.profiles.is_empty() {
-            card(ui, "", "", |ui| {
-                Frame::new().inner_margin(Margin::same(28)).show(ui, |ui| {
-                    ui.vertical_centered(|ui| {
-                        ui.label(semi("No Account With Roblox Yet", 14.0).color(TEXT));
-                        ui.label(small("Install Roblox on a Windows account and it shows up here."));
-                    });
-                });
-            });
+        let rows = account_rows(e);
+        if rows.is_empty() {
+            page_head(ui, "Accounts", "Every Windows account on this PC with Roblox", |_| {});
+            card(ui, "", "", |ui| empty(ui, Icon::People, "No Account With Roblox Yet", "Install Roblox on a Windows account and it shows up here"));
             return;
         }
-        let full = ui.available_width() >= 760.0;
-        // Status, RAM, CPU, Setup, FPS Cap, Potato (its switch)
-        let cols: [(&str, f32); 6] = if full {
-            [("Status", 120.0), ("RAM", 150.0), ("CPU", 70.0), ("Setup", 120.0), ("FPS Cap", 80.0), ("Potato", 62.0)]
-        } else {
-            [("Status", 106.0), ("RAM", 84.0), ("CPU", 0.0), ("Setup", 0.0), ("FPS Cap", 70.0), ("Potato", 62.0)]
+        let key = |r: &AccountRow| r.id.map_or_else(|| r.sid.clone(), crate::config::roblox_key);
+        let chosen = match &self.page {
+            Page::Account(sid) if rows.iter().any(|r| key(r) == *sid) => sid.clone(),
+            _ => key(&rows[0]),
         };
-        let name_w = (ui.available_width() - 38.0 - cols.iter().map(|c| c.1).sum::<f32>()).max(120.0);
-        let most = e.clients.iter().map(|c| c.ram).max().unwrap_or(1).max(1);
-        let rows = account_rows(e);
-        let mut flip = None;
-        card(ui, "", "", |ui| {
-            Frame::new().inner_margin(Margin { left: 18, right: 18, top: 4, bottom: 2 }).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ui.spacing_mut().item_spacing.x = 0.0;
-                    cell(ui, name_w, |ui| { ui.label(RichText::new("Account").size(12.5).color(FAINT)); });
-                    for (h, w) in cols.iter().filter(|c| c.1 > 0.0) {
-                        cell(ui, *w, |ui| { ui.label(RichText::new(*h).size(12.5).color(FAINT)); });
-                    }
+        let full = ui.available_rect_before_wrap();
+        let side = (full.width() * 0.48).clamp(400.0, 580.0);
+        let list = egui::Rect::from_min_max(full.min, egui::pos2(full.right() - side - GAP, full.bottom()));
+        let panel = egui::Rect::from_min_max(egui::pos2(full.right() - side, full.top()), full.max);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(list), |ui| {
+            page_head(ui, "Accounts", &format!("{} on this PC with Roblox", plural(e.profiles.len(), "Windows account", "Windows accounts")), |_| {});
+            egui::ScrollArea::vertical().id_salt("accounts").auto_shrink(false).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 2.0;
+                self.account_list(ui, e, &rows, &chosen);
+            });
+        });
+        ui.painter().rect_filled(panel, CornerRadius::same(ROUND), CARD);
+        ui.scope_builder(egui::UiBuilder::new().max_rect(panel.shrink2(vec2(0.0, 2.0))), |ui| {
+            egui::ScrollArea::vertical().id_salt(("account", &chosen)).auto_shrink(false).show(ui, |ui| {
+                Frame::new().inner_margin(Margin::same(22)).show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    self.account_page(ui, e, &chosen);
                 });
             });
-            let line = ui.min_rect();
-            ui.painter().hline(line.x_range(), line.bottom(), Stroke::new(1.0, LINE));
-            for (i, row) in rows.iter().enumerate() {
+        });
+    }
+
+    fn account_list(&mut self, ui: &mut Ui, e: &mut Engine, rows: &[AccountRow], chosen: &str) {
+        // a Roblox account goes wherever its Windows account goes
+        let group = |r: &AccountRow| {
+            if !e.config.account(&r.sid).on { 2 } else if e.clients.iter().any(|c| c.sid == r.sid) { 0 } else { 1 }
+        };
+        let mut flip = None;
+        for (g, title) in ["Playing", "Closed", "Potato Is Off"].into_iter().enumerate() {
+            let mine: Vec<&AccountRow> = rows.iter().filter(|r| group(r) == g).collect();
+            if mine.is_empty() {
+                continue;
+            }
+            let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::hover());
+            let p = ui.painter();
+            let y = head.center().y + 2.0;
+            p.circle_filled(egui::pos2(head.left() + 10.0, y), 4.0, if g == 0 { LIVE } else { OFF });
+            let t = p.text(egui::pos2(head.left() + 24.0, y), egui::Align2::LEFT_CENTER, title, semi_font(13.0), TEXT);
+            p.text(egui::pos2(t.right() + 8.0, y), egui::Align2::LEFT_CENTER, mine.iter().filter(|r| r.account).count(), egui::FontId::proportional(13.0), FAINT);
+            for row in mine {
                 let clients: Vec<&crate::system::Client> = e.clients.iter().filter(|c| row.pids.contains(&c.pid)).collect();
                 let ram: u64 = clients.iter().map(|c| c.ram).sum();
-                let cpu: f32 = clients.iter().filter_map(|c| e.cpu_pct.get(&c.pid)).sum::<f32>().max(0.0) + 0.0;
                 let child = !row.account;
-                let a = e.config.account(&row.sid);
+                let me = row.id.map_or_else(|| row.sid.clone(), crate::config::roblox_key);
                 let key = row.id.map_or_else(|| row.windows.clone(), crate::avatars::user_key);
                 let name = match (row.id, child) {
                     (Some(id), _) => self.avatars.username(&key).unwrap_or_else(|| format!("Roblox {id}")),
                     (None, true) => "Roblox".to_string(),
                     _ => row.windows.clone(),
                 };
-                let own = row.id.is_some_and(|id| e.config.accounts.contains_key(&crate::config::roblox_key(id)));
                 let sub = match (row.id, child) {
-                    (Some(_), _) if own => "Its own CPU settings".to_string(),
-                    (Some(_), _) => format!("Uses {}'s settings", row.windows),
-                    (None, true) => format!("On {}, shows its name once it joins a game", row.windows),
+                    (Some(_), _) => String::new(),
+                    (None, true) => "Not in a game yet".to_string(),
                     _ => match self.avatars.username(&row.windows) {
                         Some(u) => format!("@{u}"),
                         None if row.pids.len() > 1 => format!("{} Roblox accounts", row.pids.len()),
                         None => "Not signed in to Roblox".into(),
                     },
                 };
+                let doing = if clients.is_empty() { String::new() } else { self.playing(e, &clients) };
                 let pic = self.avatars.texture(ui.ctx(), &key);
-                let tint = self.avatars.color(&key).unwrap_or(FAINT);
-                let mut knob = egui::Rect::NOTHING;
-                let resp = click_row(ui, ui.scope_id().with(("account", &row.sid, row.id, i)), &name, rows.get(i + 1).is_none_or(|n| !n.account), |ui| {   // no line inside a family
-                    ui.horizontal(|ui| {
-                        ui.spacing_mut().item_spacing.x = 0.0;
-                        cell(ui, name_w, |ui| {
-                            if child {
-                                let (r, _) = ui.allocate_exact_size(vec2(34.0, 36.0), Sense::hover());
-                                let st = Stroke::new(1.2, LINE_HI);
-                                ui.painter().line_segment([r.left_center() + vec2(18.0, -30.0), r.left_center() + vec2(18.0, 0.0)], st);
-                                ui.painter().line_segment([r.left_center() + vec2(18.0, 0.0), r.left_center() + vec2(28.0, 0.0)], st);
-                            }
-                            let size = if child { 28.0 } else { 36.0 };
-                            avatar(ui, pic.as_ref(), &name, size, !clients.is_empty(), CARD);
-                            ui.add_space(12.0);
-                            ui.vertical(|ui| {
-                                ui.spacing_mut().item_spacing.y = 1.0;
-                                ui.add(egui::Label::new(if child { RichText::new(&name).size(13.5).color(TEXT) } else { semi(&name, 14.5).color(TEXT) }).truncate());
-                                ui.add(egui::Label::new(small(sub)).truncate());
-                            });
-                        });
-                        let state = if !a.on { "Potato Off".to_string() } else if clients.is_empty() { "Closed".into() } else if clients.len() == 1 { "Playing".into() } else { format!("{} Open", clients.len()) };
-                        cell(ui, cols[0].1, |ui| status(ui, &state, !clients.is_empty()));
-                        let dim = if clients.is_empty() { FAINT } else { TEXT };
-                        let num = |ui: &mut Ui, s: String| { ui.label(RichText::new(s).size(13.0).color(dim)); };
-                        cell(ui, cols[1].1, |ui| {
-                            if full {
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 4.0;
-                                    num(ui, if clients.is_empty() { "-".into() } else { gb(ram) });
-                                    let (r, _) = ui.allocate_exact_size(vec2(110.0, 4.0), Sense::hover());
-                                    if !clients.is_empty() {
-                                        ui.painter().rect_filled(r, 2.0, LINE);
-                                        let share = (ram as f32 / most.max(ram) as f32).clamp(0.03, 1.0);
-                                        ui.painter().rect_filled(egui::Rect::from_min_size(r.min, vec2(r.width() * share, 4.0)), 2.0, tint);
-                                    }
-                                });
-                            } else {
-                                num(ui, if clients.is_empty() { "-".into() } else { gb(ram) });
-                            }
-                        });
-                        if full {
-                            cell(ui, cols[2].1, |ui| num(ui, if clients.is_empty() { "-".into() } else { format!("{cpu:.0}%") }));
-                            cell(ui, cols[3].1, |ui| num(ui, if child { String::new() } else { Preset::of(&a).map_or("Custom", Preset::label).to_string() }));
-                        }
-                        cell(ui, cols[4].1, |ui| num(ui, if child { String::new() } else { a.plan.fps_cap.map_or("None".to_string(), |f| f.to_string()) }));
-                        cell(ui, cols[5].1, |ui| if !child { knob = ui.allocate_exact_size(vec2(38.0, 22.0), Sense::hover()).0; });
-                    });
-                });
-                let mut on = a.on;
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), if child { 44.0 } else { 58.0 }), Sense::click());
+                resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Button, true, me == chosen, &name));
+                let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
+                let p = ui.painter();
+                let fill = if me == chosen { CARD_HI } else { CARD.gamma_multiply(hover) };
+                p.rect_filled(rect, 14.0, fill);
+                let (size, left) = if child { (28.0, rect.left() + 44.0) } else { (38.0, rect.left() + 10.0) };
+                paint_avatar(p, pic.as_ref(), &name, egui::pos2(left + size / 2.0, rect.center().y), size, !clients.is_empty() && !child, if me == chosen { CARD_HI } else { CANVAS });
+                let x = left + size + 12.0;
+                let mut right = rect.right() - 12.0;
+                let mut on = e.config.account(&row.sid).on;
+                let knob = egui::Rect::from_center_size(egui::pos2(right - SWITCH.x / 2.0, rect.center().y), SWITCH);
+                right -= SWITCH.x + 14.0;
+                let used = p.layout_no_wrap(if clients.is_empty() { String::new() } else { gb(ram) }, egui::FontId::new(13.0, egui::FontFamily::Name("medium".into())), TEXT);
+                p.galley(egui::pos2(right - used.size().x, rect.center().y - used.size().y / 2.0), used, TEXT);
+                right -= 70.0;
+                let game_w = if rect.width() > 480.0 && !child { (rect.width() * 0.28).min(190.0) } else { 0.0 };
+                if game_w > 0.0 {
+                    line_at(p, egui::pos2(right - game_w, rect.center().y), &doing, egui::FontId::proportional(13.0), FAINT, game_w - 8.0);
+                }
+                let room = right - game_w - x - 10.0;
+                // without a column for it, the game goes under the name
+                let under = if game_w == 0.0 && !doing.is_empty() { doing } else { sub.clone() };
+                if under.is_empty() {
+                    line_at(p, egui::pos2(x, rect.center().y), &name, semi_font(14.0), TEXT, room);
+                } else {
+                    let up = if child { 8.0 } else { 10.0 };
+                    line_at(p, egui::pos2(x, rect.center().y - up), &name, semi_font(14.0), TEXT, room);
+                    line_at(p, egui::pos2(x, rect.center().y + up), &under, egui::FontId::proportional(12.5), FAINT, room);
+                }
+                if !sub.is_empty() {   // reads to screen readers, wherever the name went
+                    ui.interact(egui::Rect::from_min_size(egui::pos2(x, rect.center().y), vec2(room.max(1.0), 16.0)), resp.id.with("sub"), Sense::hover())
+                        .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &sub));
+                }
                 if !child && switch_at(ui, knob, &format!("Potato Runs {name}"), &mut on) {
                     flip = Some((row.sid.clone(), on));
-                } else if resp.clicked() {
-                    self.page = Page::Account(row.id.map_or_else(|| row.sid.clone(), crate::config::roblox_key));
+                } else if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                    self.page = Page::Account(me);
                 }
             }
-        });
+            ui.add_space(10.0);
+        }
         if let Some((sid, on)) = flip {
             e.config.account_mut(&sid).on = on;
         }
-    }
-
-    /// Back to the list, above an account.
-    fn back_link(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(RichText::new("‹").size(16.0).color(FAINT));
-            if link(ui, "Accounts").clicked() {
-                self.page = Page::Accounts;
-            }
-        });
-        ui.add_space(6.0);
     }
 
     fn account_page(&mut self, ui: &mut Ui, e: &mut Engine, sid: &str) {
@@ -934,102 +1016,73 @@ impl App {
         let running = e.clients.iter().filter(|c| c.sid == sid).count();
         let pic = self.avatars.texture(ui.ctx(), &profile.name);
         let mut copy = false;
-        self.back_link(ui);
-        ui.horizontal(|ui| {
-            avatar(ui, pic.as_ref(), &profile.name, 64.0, running > 0, CANVAS);
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.label(semi(&profile.name, 26.0).color(TEXT));
-                let who = self.avatars.username(&profile.name).map_or("Not signed in to Roblox".into(), |u| format!("Roblox: @{u}"));
-                let ram: u64 = e.clients.iter().filter(|c| c.sid == sid).map(|c| c.ram).sum();
-                let playing = match running {
-                    0 => "Roblox closed".to_string(),
-                    1 => format!("Playing now, {}", gb(ram)),
-                    n => format!("{n} Roblox open, {}", gb(ram)),
-                };
-                let state = match e.states.get(sid) {
-                    Some(State::Applied) => "Settings in use",
-                    Some(State::Waiting) => "Settings start next time Roblox opens",
-                    Some(State::Failed) => "Couldn't change Roblox's settings",
-                    None => "Potato is off",
-                };
-                ui.label(RichText::new(format!("{who} · {playing} · {state}")).size(13.5).color(DIM));
-            });
+        let mine: Vec<&crate::system::Client> = e.clients.iter().filter(|c| c.sid == sid).collect();
+        let ram: u64 = mine.iter().map(|c| c.ram).sum();
+        let cpu: f32 = mine.iter().filter_map(|c| e.cpu_pct.get(&c.pid)).sum::<f32>().max(0.0) + 0.0;
+        let state = match e.states.get(sid) {
+            Some(State::Applied) => "Settings in use",
+            Some(State::Waiting) => "Settings start next time Roblox opens",
+            Some(State::Failed) => "Couldn't change Roblox's settings",
+            None => "Potato is off",
+        };
+        let who = self.avatars.username(&profile.name).map_or("Not signed in to Roblox".into(), |u| format!("@{u}"));
+        account_head(ui, pic.as_ref(), &profile.name, &who, running > 0, |ui| {
             if e.profiles.len() > 1 {
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    copy = action(ui, "Copy To Every Account", false).on_hover_text("Gives every account these settings").clicked();
-                });
+                copy = button(ui, Some(Icon::Copy), "Copy To Every Account", false, false).on_hover_text("Gives every account these settings").clicked();
             }
         });
-        ui.add_space(22.0);
-        card(ui, "", "", |ui| {
-            switch_row(ui, "Let Potato Run This Account", "Off leaves this account's Roblox alone", true, &mut a.on);
-        });
+        ui.spacing_mut().item_spacing.y = 4.0;
+        fact(ui, "Playing", &self.playing(e, &mine));
+        fact(ui, "Using", &if mine.is_empty() { "Nothing".to_string() } else { format!("{} RAM, {cpu:.0}% CPU", gb(ram)) });
+        fact(ui, "Settings", state);
+        split(ui);
+        switch_row(ui, Icon::Power, "Let Potato Run This Account", "Off leaves this account's Roblox alone", &mut a.on);
+        split(ui);
         ui.add_enabled_ui(a.on, |ui| {
-            let now = Preset::of(&a);
+            let preset = Preset::of(&a);
             ui.horizontal(|ui| {
                 ui.label(semi("Quick Setup", 15.0).color(TEXT));
-                ui.add_space(4.0);
-                ui.label(small(if now.is_some() { "" } else { "Custom: you changed something below" }));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(small(preset.map_or("Custom", Preset::label))));
             });
-            ui.add_space(4.0);
-            let gap = 12.0;
-            let w = ((ui.available_width() - gap * 2.0) / 3.0).floor();
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for p in Preset::ALL {
-                    if choice(ui, w, p.label(), p.note(), now == Some(p)).clicked() {
-                        p.apply(&mut a);
-                        self.fps_text.remove(sid);
-                    }
+            for p in Preset::ALL {
+                if choice(ui, p.label(), p.note(), preset == Some(p)).clicked() {
+                    p.apply(&mut a);
+                    self.fps_text.remove(sid);
+                }
+            }
+            split(ui);
+            ui.label(semi("Graphics And Sound", 15.0).color(TEXT));
+            row(ui, Icon::Video, "FPS Cap", "Empty for no cap", |ui, id| {
+                let text = self.fps_text.entry(sid.to_string()).or_insert_with(|| a.plan.fps_cap.map_or(String::new(), |f| f.to_string()));
+                ui.label(RichText::new("FPS").color(FAINT));
+                let r = ui.add(egui::TextEdit::singleline(text).desired_width(64.0).hint_text("No Cap").align(egui::Align2::CENTER_CENTER)).labelled_by(id);
+                if r.changed() {
+                    text.retain(|c| c.is_ascii_digit());   // "60fps", "60 FPS" and "60" all work
+                    text.truncate(3);
+                    a.plan.fps_cap = text.parse::<u32>().ok().filter(|f| *f > 0);
                 }
             });
-            ui.add_space(22.0);
-        });
-        ui.add_enabled_ui(a.on, |ui| {
-            columns(ui, |cols| {
-                card(col(cols, 0), "Graphics", "", |ui| {
-                    row(ui, "FPS Cap", "Most frames a second Roblox draws. Empty for no cap", false, |ui, id| {
-                        let text = self.fps_text.entry(sid.to_string()).or_insert_with(|| a.plan.fps_cap.map_or(String::new(), |f| f.to_string()));
-                        ui.label(RichText::new("FPS").color(FAINT));
-                        let r = ui.add(egui::TextEdit::singleline(text).desired_width(64.0).hint_text("No Cap").align(egui::Align2::CENTER_CENTER)).labelled_by(id);
-                        if r.changed() {
-                            text.retain(|c| c.is_ascii_digit());   // "60fps", "60 FPS" and "60" all work
-                            text.truncate(3);
-                            a.plan.fps_cap = text.parse::<u32>().ok().filter(|f| *f > 0);
-                        }
-                    });
-                    switch_row(ui, "Lowest Graphics", "Roblox's graphics slider all the way down", false, &mut a.plan.lowest_graphics);
-                    switch_row(ui, "Even Lower Graphics", "Blurry textures, no grass, no shadows, a plain grey sky", false, &mut a.plan.ultra_low);
-                    switch_row(ui, "Open Maximized", "Roblox fills the screen but keeps its title bar", false, &mut a.plan.maximized);
-                    switch_row(ui, "Mute", "No sound from this account's Roblox", true, &mut a.mute);
-                });
-                card(col(cols, 1), "CPU", "", |ui| {
-                    row(ui, "Priority", "Low keeps the rest of your PC smooth", false, |ui, id| {
-                        segmented(ui, id, &mut a.priority, &Priority::ALL.map(|p| (p, p.label())));
-                    });
-                    row(ui, "Max CPU", "Most of the PC's CPU one Roblox can use. Empty for no limit", false, |ui, id| {
-                        number_box(ui, id, &mut a.cpu_limit, 100, "%", "None");
-                    });
-                    switch_row(ui, "Efficiency Mode", "Windows 11 runs Roblox slower to save CPU. Can lower FPS, so it's best for alts", true, &mut a.efficiency);
-                });
-                card(col(cols, 1), "When Things Go Wrong", "", |ui| {
-                    let mut one = a.max_clients > 0;
-                    if switch_row(ui, "Only One Roblox At A Time", "If a second Roblox opens on this account, the older one closes", false, &mut one) {
-                        a.max_clients = one as u32;
-                        a.multi_roblox &= !one;
-                    }
-                    if switch_row(ui, "Multiple Roblox At Once", "Open as many Roblox as you want on this account. Close every Roblox before turning it on", false, &mut a.multi_roblox) && a.multi_roblox {
-                        a.max_clients = 0;
-                    }
-                    row(ui, "Restart If It Uses Too Much RAM", "Restarts Roblox into the same server past this much. Empty for never", false, |ui, id| {
-                        number_box(ui, id, &mut a.ram_limit_mb, 99_999, "MB", "Never");
-                    });
-                    switch_row(ui, "Rejoin After A Crash", "Opens Roblox again in the same server if it closes by itself. Leave off if a macro does this", true, &mut a.rejoin_crashed);
-                });
+            switch_row(ui, Icon::Picture, "Lowest Graphics", "Roblox's graphics slider all the way down", &mut a.plan.lowest_graphics);
+            switch_row(ui, Icon::PictureOff, "Even Lower Graphics", "Blurry textures, no grass, no shadows, a plain grey sky", &mut a.plan.ultra_low);
+            switch_row(ui, Icon::Maximize, "Open Maximized", "Roblox fills the screen but keeps its title bar", &mut a.plan.maximized);
+            switch_row(ui, Icon::Mute, "Mute", "No sound from this account's Roblox", &mut a.mute);
+            split(ui);
+            ui.label(semi("CPU", 15.0).color(TEXT));
+            cpu_rows(ui, &mut a);
+            split(ui);
+            ui.label(semi("When Things Go Wrong", 15.0).color(TEXT));
+            let mut one = a.max_clients > 0;
+            if switch_row(ui, Icon::Window, "Only One Roblox At A Time", "If a second Roblox opens on this account, the older one closes", &mut one) {
+                a.max_clients = one as u32;
+                a.multi_roblox &= !one;
+            }
+            if switch_row(ui, Icon::Windows, "Multiple Roblox At Once", "Open as many Roblox as you want on this account. Close every Roblox before turning it on", &mut a.multi_roblox) && a.multi_roblox {
+                a.max_clients = 0;
+            }
+            row(ui, Icon::Ram, "Restart If It Uses Too Much RAM", "Restarts Roblox into the same server past this much. Empty for never", |ui, id| {
+                number_box(ui, id, &mut a.ram_limit_mb, 99_999, "MB", "Never");
             });
+            switch_row(ui, Icon::Restart, "Rejoin After A Crash", "Opens Roblox again in the same server if it closes by itself. Leave off if a macro does this", &mut a.rejoin_crashed);
         });
         if copy {
             for p in e.profiles.clone() {
@@ -1056,47 +1109,29 @@ impl App {
         let mut own = e.config.accounts.contains_key(&key);
         let mut a = if own { e.config.account(&key) } else { e.config.account(&sid) };
         let pic = self.avatars.texture(ui.ctx(), &pic_key);
-        self.back_link(ui);
-        ui.horizontal(|ui| {
-            avatar(ui, pic.as_ref(), &name, 64.0, !clients.is_empty(), CANVAS);
-            ui.add_space(10.0);
-            ui.vertical(|ui| {
-                ui.add_space(4.0);
-                ui.spacing_mut().item_spacing.y = 3.0;
-                ui.label(semi(&name, 26.0).color(TEXT));
-                let ram: u64 = clients.iter().map(|c| c.ram).sum();
-                let playing = if clients.is_empty() { "Roblox closed".to_string() } else { format!("Playing now, {}", gb(ram)) };
-                ui.label(RichText::new(format!("On Windows account {windows} · {playing}")).size(13.5).color(DIM));
-            });
+        let ram: u64 = clients.iter().map(|c| c.ram).sum();
+        let doing = self.playing(e, &clients.iter().collect::<Vec<_>>());
+        account_head(ui, pic.as_ref(), &name, &format!("On Windows account {windows}"), !clients.is_empty(), |_| {});
+        ui.spacing_mut().item_spacing.y = 4.0;
+        fact(ui, "Playing", &doing);
+        fact(ui, "Using", &gb(ram));
+        split(ui);
+        let note = format!("Off uses {windows}'s CPU settings, like every other Roblox on {windows}");
+        if switch_row(ui, Icon::Person, "Its Own CPU Settings", &note, &mut own) && own {
+            a = e.config.account(&sid);   // start from what it runs with now
+        }
+        ui.add_enabled_ui(own, |ui| {
+            switch_row(ui, Icon::Chip, "Let Potato Change Its CPU", "Off leaves this Roblox's priority and CPU alone", &mut a.on);
         });
-        ui.add_space(22.0);
-        card(ui, "Setup", "", |ui| {
-            let note = format!("Off uses {windows}'s CPU settings, like every other Roblox on {windows}");
-            if switch_row(ui, "Its Own CPU Settings", &note, false, &mut own) && own {
-                a = e.config.account(&sid);   // start from what it runs with now
-            }
-            ui.add_enabled_ui(own, |ui| {
-                switch_row(ui, "Let Potato Change Its CPU", "Off leaves this Roblox's priority and CPU alone", true, &mut a.on);
-            });
-        });
-        ui.add_space(12.0);
+        split(ui);
         ui.add_enabled_ui(own && a.on, |ui| {
-            card(ui, "CPU", "", |ui| {
-                row(ui, "Priority", "Low keeps the rest of your PC smooth", false, |ui, id| {
-                    segmented(ui, id, &mut a.priority, &Priority::ALL.map(|p| (p, p.label())));
-                });
-                row(ui, "Max CPU", "Most of the PC's CPU this Roblox can use. Empty for no limit", false, |ui, id| {
-                    number_box(ui, id, &mut a.cpu_limit, 100, "%", "None");
-                });
-                switch_row(ui, "Efficiency Mode", "Windows 11 runs Roblox slower to save CPU. Can lower FPS, so it's best for alts", true, &mut a.efficiency);
-            });
+            ui.label(semi("CPU", 15.0).color(TEXT));
+            cpu_rows(ui, &mut a);
         });
-        ui.add_space(12.0);
+        split(ui);
         let mut go = false;
-        card(ui, &format!("From {windows}'s Settings"), "", |ui| {
-            row(ui, "FPS Cap, Graphics, Mute And Rejoins", &format!("Roblox keeps FPS cap and graphics in one file per Windows account, so every Roblox on {windows} shares them"), true, |ui, _| {
-                go = action(ui, &format!("Open {windows}"), false).clicked();
-            });
+        row(ui, Icon::Options, "FPS Cap, Graphics, Mute And Rejoins", &format!("Every Roblox on {windows} shares them, since Roblox keeps them in one file per Windows account"), |ui, _| {
+            go = action(ui, &format!("Open {windows}"), false).clicked();
         });
         if go && !sid.is_empty() {
             self.page = Page::Account(sid.clone());
@@ -1109,7 +1144,7 @@ impl App {
     }
 
     /// Stop Windows Update: one row, used on Performance and RDPs (an update can turn off Multiple RDPs). Potato keeps it stopped while it's on, since Windows turns its update service back on by itself.
-    fn updates_row(&mut self, ui: &mut Ui, e: &mut Engine, last: bool) {
+    fn updates_row(&mut self, ui: &mut Ui, e: &mut Engine) {
         let power = *self.power.lock().unwrap();
         let busy = *self.busy.lock().unwrap();
         let off = power.is_some_and(|p| p.updates_off);
@@ -1119,7 +1154,7 @@ impl App {
             "Windows stops updating and restarting by itself. The Microsoft Store can't install or update apps while it's on"
         };
         let mut click = false;
-        row(ui, "Stop Windows Updates", note, last, |ui, id| {
+        row(ui, Icon::Shield, "Stop Windows Updates", note, |ui, id| {
             ui.add_enabled_ui(busy.is_none() && power.is_some(), |ui| {
                 click = action(ui, if off { "Undo" } else { "Stop Updates" }, busy == Some("power")).labelled_by(id).clicked();
             });
@@ -1140,60 +1175,42 @@ impl App {
         let p = power.unwrap_or_default();
         // (on, title, note, what its switch does)
         let items = [
-            (p.high_performance, "High Performance Power Plan", "Windows stops slowing your CPU down to save power. Off goes back to Balanced", Fix::Power(Item::HighPerformance)),
-            (p.boost_off, "Turn Off CPU Boost", "Your CPU stays at its normal speed, so it runs cooler with fewer lag spikes", Fix::Power(Item::BoostOff)),
-            (p.fast_startup_off, "Turn Off Fast Startup", "Shutting down really shuts down, so your PC starts fresh every time", Fix::Power(Item::FastStartupOff)),
-            (e.config.trim_minutes > 0, "Free Roblox RAM Every 5 Minutes", "Keeps every Roblox's RAM low while you play", Fix::Trim),
-            (e.config.helper_cores > 0, "Separate CPU Cores For RDPs", "RDPs and macros get the last 2 cores, so they never slow Roblox down", Fix::HelperCores),
-            (p.smooth_rdp, "Smoother RDPs", "Fixes laggy, low FPS RDPs: medium picture quality and a steadier connection. Open RDPs need to reconnect", Fix::Power(Item::SmoothRdp)),
+            (p.high_performance, Icon::Bolt, "High Performance Power Plan", "Windows stops slowing your CPU down to save power. Off goes back to Balanced", Fix::Power(Item::HighPerformance)),
+            (p.boost_off, Icon::Cool, "Turn Off CPU Boost", "Your CPU stays at its normal speed, so it runs cooler with fewer lag spikes", Fix::Power(Item::BoostOff)),
+            (p.fast_startup_off, Icon::Power, "Turn Off Fast Startup", "Shutting down really shuts down, so your PC starts fresh every time", Fix::Power(Item::FastStartupOff)),
+            (e.config.trim_minutes > 0, Icon::Broom, "Free Roblox RAM Every 5 Minutes", "Keeps every Roblox's RAM low while you play", Fix::Trim),
+            (e.config.helper_cores > 0, Icon::Chip, "Separate CPU Cores For RDPs", "RDPs and macros get the last 2 cores, so they never slow Roblox down", Fix::HelperCores),
+            (p.smooth_rdp, Icon::Desktop, "Smoother RDPs", "Fixes laggy, low FPS RDPs: medium picture quality and a steadier connection. Open RDPs need to reconnect", Fix::Power(Item::SmoothRdp)),
         ];
         let done = items.iter().filter(|i| i.0).count();
-        page_head(ui, "Performance", "Make the whole PC lighter", |_| {});
-        tabs(ui, "perf", &mut self.perf_tab, &["Optimize", "RAM, CPU And Restarts", "Windows"]);
-        match self.perf_tab {
-            1 => return self.fine_tune(ui, e),
-            2 => return self.windows_card(ui, e),
-            _ => {}
-        }
         let mut run: Vec<(&Fix, bool)> = Vec::new();
-        card(ui, "", "", |ui| {
-            Frame::new().inner_margin(Margin::symmetric(22, 18)).show(ui, |ui| {
-                ui.horizontal(|ui| {
-                    ring(ui, 72.0, done, items.len());
-                    ui.add_space(12.0);
-                    ui.vertical(|ui| {
-                        ui.set_max_width((ui.available_width() - 170.0).max(160.0));   // the note wraps instead of running under the button
-                        ui.add_space(8.0);
-                        ui.spacing_mut().item_spacing.y = 3.0;
-                        ui.label(semi(if done == items.len() { "Your PC is fully optimized" } else { "Optimize This PC" }, 18.0).color(TEXT));
-                        ui.label(RichText::new(if done == items.len() { "Everything below is on" } else { "Turns on everything below in one click. You can turn any of them off again" }).size(13.5).color(DIM));
-                    });
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.add_enabled_ui(done < items.len() && busy.is_none() && power.is_some(), |ui| {
-                            if button_w(ui, "Optimize Now", busy == Some("power"), true, 140.0).clicked() {
-                                run = items.iter().filter(|i| !i.0).map(|i| (&i.3, true)).collect();
-                            }
-                        });
-                    });
-                });
+        page_head(ui, "Performance", "Make the whole PC lighter", |ui| {
+            ui.add_enabled_ui(done < items.len() && busy.is_none() && power.is_some(), |ui| {
+                if button(ui, Some(Icon::Bolt), "Optimize Now", busy == Some("power"), true).on_hover_text("Turns on everything under Optimize. You can turn any of them off again").clicked() {
+                    run = items.iter().filter(|i| !i.0).map(|i| (&i.4, true)).collect();
+                }
             });
         });
-        columns(ui, |cols| {
-            let n = cols.len();
-            for (i, half) in items.chunks(items.len().div_ceil(n)).enumerate() {
-                card(&mut cols[i], "", "", |ui| {
-                    for (k, (on, title, note, fix)) in half.iter().enumerate() {
+        let mut section = self.perf_tab;
+        split_page(ui, &mut section, &["Optimize", "Fine Tune", "Windows"], |ui, at| match at {
+            0 => {
+                let note = if done == items.len() { "Your PC is fully optimized".to_string() } else { format!("{done} of {} on", items.len()) };
+                card(ui, "Optimize", &note, |ui| {
+                    for (on, kind, title, note, fix) in &items {
                         let waiting = matches!(fix, Fix::Power(_)) && (power.is_none() || busy.is_some());
                         ui.add_enabled_ui(!waiting, |ui| {
                             let mut v = *on;
-                            if switch_row(ui, title, note, k + 1 == half.len(), &mut v) {
+                            if switch_row(ui, *kind, title, note, &mut v) {
                                 run.push((fix, v));
                             }
                         });
                     }
                 });
             }
+            1 => self.fine_tune(ui, e),
+            _ => self.windows_card(ui, e),
         });
+        self.perf_tab = section;
         let power_items: Vec<(Item, bool)> = run.iter().filter_map(|(f, on)| if let Fix::Power(it) = f { Some((*it, *on)) } else { None }).collect();
         for (f, on) in &run {
             match f {
@@ -1220,53 +1237,51 @@ impl App {
         let off_or = |n: u32, f: &dyn Fn(u32) -> String| if n == 0 { "Off".to_string() } else { f(n) };
         let c = &mut e.config;
         let shutdown_text = &mut self.shutdown_text;
-        columns(ui, |cols| {
-            card(col(cols, 0), "RAM", "", |ui| {
-                let list = [0, 1, 2, 5, 10, 15, 30].map(|n| (n, off_or(n, &|n| format!("Every {n} Min"))));
-                row(ui, "Free Roblox RAM", &trim_note, false, |ui, id| { dropdown(ui, "trim", id, &mut c.trim_minutes, &list); });
-                row(ui, "Free PC RAM When It's This Full", "Clears files Windows keeps in RAM just in case. Empty for never", true, |ui, id| {
-                    ui.label(RichText::new("%").color(FAINT));
-                    let mut text = if c.clean_above == 0 { String::new() } else { c.clean_above.to_string() };
-                    if ui.add(egui::TextEdit::singleline(&mut text).desired_width(72.0).hint_text("Never").align(egui::Align2::CENTER_CENTER)).labelled_by(id).changed() {
-                        text.retain(|ch| ch.is_ascii_digit());
-                        c.clean_above = text.parse::<u32>().unwrap_or(0).min(99);
-                    }
-                });
+        card(ui, "RAM", "", |ui| {
+            let list = [0, 1, 2, 5, 10, 15, 30].map(|n| (n, off_or(n, &|n| format!("Every {n} Min"))));
+            row(ui, Icon::Broom, "Free Roblox RAM", &trim_note, |ui, id| { dropdown(ui, "trim", id, &mut c.trim_minutes, &list); });
+            row(ui, Icon::Ram, "Free PC RAM When It's This Full", "Clears files Windows keeps in RAM just in case. Empty for never", |ui, id| {
+                ui.label(RichText::new("%").color(FAINT));
+                let mut text = if c.clean_above == 0 { String::new() } else { c.clean_above.to_string() };
+                if ui.add(egui::TextEdit::singleline(&mut text).desired_width(72.0).hint_text("Never").align(egui::Align2::CENTER_CENTER)).labelled_by(id).changed() {
+                    text.retain(|ch| ch.is_ascii_digit());
+                    c.clean_above = text.parse::<u32>().unwrap_or(0).min(99);
+                }
             });
-            card(col(cols, 0), "Internet", "", |ui| {
-                row(ui, "Limit Roblox's Upload Speed", "For slow internet, so Roblox doesn't use it all. Empty for no limit", true, |ui, id| {
-                    number_box(ui, id, &mut c.upload_kbps, 1_000_000, "kbit/s", "None");
-                });
+        });
+        card(ui, "Internet", "", |ui| {
+            row(ui, Icon::Upload, "Limit Roblox's Upload Speed", "For slow internet, so Roblox doesn't use it all. Empty for no limit", |ui, id| {
+                number_box(ui, id, &mut c.upload_kbps, 1_000_000, "kbit/s", "None");
             });
-            card(col(cols, 1), "CPU Cores", &format!("{cores} on this PC"), |ui| {
-                let list: Vec<(u32, String)> = [0, 1, 2, 3, 4, 6, 8].into_iter().filter(|n| *n <= cores).map(|n| (n, off_or(n, &|n| format!("{n} Each")))).collect();
-                row(ui, "Cores For Each Roblox", "Each Roblox gets cores of its own, so they don't fight over them", false, |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
-                let list: Vec<(u32, String)> = [0, 2, 3].into_iter().filter(|n| *n < cores).map(|n| (n, off_or(n, &|n| format!("Last {n} Cores")))).collect();
-                row(ui, "Cores For RDPs And Macros", "RDPs and AutoHotkey run here, and Roblox stays off them", true,
-                    |ui, id| { dropdown(ui, "helper-cores", id, &mut c.helper_cores, &list); });
-            });
-            card(col(cols, 1), "Restarts", "", |ui| {
-                let list = [0, 1, 2, 4, 6, 12, 24].map(|n| (n, off_or(n, &|n| format!("Every {n} {}", if n == 1 { "Hour" } else { "Hours" }))));
-                row(ui, "Restart Roblox", "Closes every Roblox and opens each one in the same server", false, |ui, id| { dropdown(ui, "restart", id, &mut c.restart_hours, &list); });
-                row(ui, "Shut Down The PC At", "Every day at this time, like 6:30 or 6pm. Empty for never", true, |ui, id| {
-                    let text = shutdown_text.get_or_insert_with(|| c.shutdown_at.clone());
-                    let r = ui.add(egui::TextEdit::singleline(text).desired_width(84.0).hint_text("Never").align(egui::Align2::CENTER_CENTER)).labelled_by(id);
-                    let parsed = crate::config::parse_time(text);
-                    if r.changed() {
-                        text.truncate(8);
-                        if text.trim().is_empty() {
-                            c.shutdown_at.clear();
-                        } else if let Some(t) = parsed {
-                            c.shutdown_at = crate::config::format_time(t);
-                        }
+        });
+        card(ui, "CPU Cores", &format!("{cores} on this PC"), |ui| {
+            let list: Vec<(u32, String)> = [0, 1, 2, 3, 4, 6, 8].into_iter().filter(|n| *n <= cores).map(|n| (n, off_or(n, &|n| format!("{n} Each")))).collect();
+            row(ui, Icon::Chip, "Cores For Each Roblox", "Each Roblox gets cores of its own, so they don't fight over them", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
+            let list: Vec<(u32, String)> = [0, 2, 3].into_iter().filter(|n| *n < cores).map(|n| (n, off_or(n, &|n| format!("Last {n} Cores")))).collect();
+            row(ui, Icon::Desktop, "Cores For RDPs And Macros", "RDPs and AutoHotkey run here, and Roblox stays off them",
+                |ui, id| { dropdown(ui, "helper-cores", id, &mut c.helper_cores, &list); });
+        });
+        card(ui, "Restarts", "", |ui| {
+            let list = [0, 1, 2, 4, 6, 12, 24].map(|n| (n, off_or(n, &|n| format!("Every {n} {}", if n == 1 { "Hour" } else { "Hours" }))));
+            row(ui, Icon::Restart, "Restart Roblox", "Closes every Roblox and opens each one in the same server", |ui, id| { dropdown(ui, "restart", id, &mut c.restart_hours, &list); });
+            row(ui, Icon::Power, "Shut Down The PC At", "Every day at this time, like 6:30 or 6pm. Empty for never", |ui, id| {
+                let text = shutdown_text.get_or_insert_with(|| c.shutdown_at.clone());
+                let r = ui.add(egui::TextEdit::singleline(text).desired_width(84.0).hint_text("Never").align(egui::Align2::CENTER_CENTER)).labelled_by(id);
+                let parsed = crate::config::parse_time(text);
+                if r.changed() {
+                    text.truncate(8);
+                    if text.trim().is_empty() {
+                        c.shutdown_at.clear();
+                    } else if let Some(t) = parsed {
+                        c.shutdown_at = crate::config::format_time(t);
                     }
-                    if r.lost_focus() && let Some(t) = parsed {
-                        *text = crate::config::format_time(t);   // show how it was understood
-                    }
-                    if !r.has_focus() && !text.trim().is_empty() && parsed.is_none() {   // not while still typing
-                        ui.label(RichText::new("Like 6:30 or 6pm").size(12.5).color(BAD));
-                    }
-                });
+                }
+                if r.lost_focus() && let Some(t) = parsed {
+                    *text = crate::config::format_time(t);   // show how it was understood
+                }
+                if !r.has_focus() && !text.trim().is_empty() && parsed.is_none() {   // not while still typing
+                    ui.label(RichText::new("Like 6:30 or 6pm").size(12.5).color(BAD));
+                }
             });
         });
     }
@@ -1275,15 +1290,15 @@ impl App {
     fn windows_card(&mut self, ui: &mut Ui, e: &mut Engine) {
         let busy = *self.busy.lock().unwrap();
         let (mut point, mut debloat, mut shutup) = (false, false, false);
-        card(ui, "", "", |ui| {
-            self.updates_row(ui, e, false);
-            row(ui, "Make A Restore Point", "Lets you undo the two tools below with System Restore. Windows makes one a day at most", false, |ui, id| {
+        card(ui, "Windows", "", |ui| {
+            self.updates_row(ui, e);
+            row(ui, Icon::Undo, "Make A Restore Point", "Lets you undo the two tools below with System Restore. Windows makes one a day at most", |ui, id| {
                 ui.add_enabled_ui(busy.is_none(), |ui| point = action(ui, if busy == Some("point") { "Making" } else { "Make One" }, busy == Some("point")).labelled_by(id).clicked());
             });
-            row(ui, "Remove Windows Bloat", "Opens the page for Chris Titus Tech's tool. Picking the wrong things in it can break Windows Update or the Store", false, |ui, id| {
+            row(ui, Icon::Apps, "Remove Windows Bloat", "Opens the page for Chris Titus Tech's tool. Picking the wrong things in it can break Windows Update or the Store", |ui, id| {
                 debloat = action(ui, "Open", false).labelled_by(id).clicked();
             });
-            row(ui, "Turn Off Windows Tracking", "Opens the O&O ShutUp10++ download. Some of its switches turn off Windows Update or Defender", true, |ui, id| {
+            row(ui, Icon::Hide, "Turn Off Windows Tracking", "Opens the O&O ShutUp10++ download. Some of its switches turn off Windows Update or Defender", |ui, id| {
                 shutup = action(ui, "Open", false).labelled_by(id).clicked();
             });
         });
@@ -1304,39 +1319,37 @@ impl App {
         let (mut test, mut restore) = (false, false);
         let c = &mut e.config;
         let webhook_text = &mut self.webhook_text;
-        columns(ui, |cols| {
-            card(col(cols, 1), "Notifications", "", |ui| {
-                switch_row(ui, "Tell Me When RAM Is Freed", "A Windows notification each time Potato frees RAM", true, &mut c.notify);
+        card(ui, "Discord", "", |ui| {
+            stack_row(ui, Icon::Link, "Webhook", "Sends an update with a picture of every alt each hour. Get the link in Discord: channel settings, Integrations, Webhooks, Copy Webhook URL", |ui, id| {
+                let text = webhook_text.get_or_insert_with(|| c.discord.webhook.clone());
+                let hide = !text.is_empty();   // the link is a password for the channel
+                let r = ui.add(egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER).desired_width(ui.available_width()).hint_text("https://discord.com/api/webhooks/...").password(hide)).labelled_by(id);
+                if r.changed() {
+                    *text = text.trim().to_string();
+                    if text.is_empty() || crate::config::Discord::valid_webhook(text) {
+                        c.discord.webhook = text.clone();
+                    }
+                }
+                if !text.is_empty() && !crate::config::Discord::valid_webhook(text) {
+                    ui.add(egui::Label::new(RichText::new("Not A Discord Webhook").size(12.5).color(BAD)).extend());
+                }
             });
-            card(col(cols, 0), "Discord", "", |ui| {
-                stack_row(ui, "Webhook", "Sends an update with a picture of every alt each hour. Get the link in Discord: channel settings, Integrations, Webhooks, Copy Webhook URL", false, |ui, id| {
-                    let text = webhook_text.get_or_insert_with(|| c.discord.webhook.clone());
-                    let hide = !text.is_empty();   // the link is a password for the channel
-                    let r = ui.add(egui::TextEdit::singleline(text).align(egui::Align2::LEFT_CENTER).desired_width(ui.available_width() - 4.0).hint_text("https://discord.com/api/webhooks/...").password(hide)).labelled_by(id);
-                    if r.changed() {
-                        *text = text.trim().to_string();
-                        if text.is_empty() || crate::config::Discord::valid_webhook(text) {
-                            c.discord.webhook = text.clone();
-                        }
-                    }
-                    if !text.is_empty() && !crate::config::Discord::valid_webhook(text) {
-                        ui.add(egui::Label::new(RichText::new("Not A Discord Webhook").size(12.5).color(BAD)).extend());
-                    }
-                });
-                switch_row(ui, "Include Screenshots", "A picture of each alt's Roblox. Minimized or disconnected alts can't be pictured", false, &mut c.discord.screenshots);
-                row(ui, "Send One Now", "To check it works", true, |ui, id| {
-                    ui.add_enabled_ui(!c.discord.webhook.is_empty(), |ui| test = action(ui, "Send", false).labelled_by(id).clicked());
-                });
+            switch_row(ui, Icon::Camera, "Include Screenshots", "A picture of each alt's Roblox. Minimized or disconnected alts can't be pictured", &mut c.discord.screenshots);
+            row(ui, Icon::Send, "Send One Now", "To check it works", |ui, id| {
+                ui.add_enabled_ui(!c.discord.webhook.is_empty(), |ui| test = action(ui, "Send", false).labelled_by(id).clicked());
             });
-            card(col(cols, 1), "Potato", "", |ui| {
-                row(ui, "Undo Everything Potato Changed", "Puts every Roblox file back the way it was and turns Potato off on every account", false, |ui, id| {
-                    restore = action(ui, "Undo All", false).labelled_by(id).clicked();
-                });
-                row(ui, "Quit Potato", "Closing the window keeps Potato running in the tray", true, |ui, id| {
-                    if action(ui, "Quit", false).labelled_by(id).clicked() {
-                        std::process::exit(0);
-                    }
-                });
+        });
+        card(ui, "Notifications", "", |ui| {
+            switch_row(ui, Icon::Bell, "Tell Me When RAM Is Freed", "A Windows notification each time Potato frees RAM", &mut c.notify);
+        });
+        card(ui, "Potato", "", |ui| {
+            row(ui, Icon::Undo, "Undo Everything Potato Changed", "Puts every Roblox file back the way it was and turns Potato off on every account", |ui, id| {
+                restore = action(ui, "Undo All", false).labelled_by(id).clicked();
+            });
+            row(ui, Icon::Exit, "Quit Potato", "Closing the window keeps Potato running in the tray", |ui, id| {
+                if action(ui, "Quit", false).labelled_by(id).clicked() {
+                    std::process::exit(0);
+                }
             });
         });
         if test {
@@ -1361,172 +1374,164 @@ impl App {
         let (by_cpu, by_ram) = crate::rdp::capacity(e.physical_cores, e.cores, ram_gb);
         let can = by_cpu.min(by_ram);
         let open_now = self.wins.iter().filter(|w| matches!(w.kind, Kind::Rdp(_))).count();
-        page_head(ui, "RDPs", "Every alt in its own Windows login, all at once on this PC", |_| {});
-        tabs(ui, "rdp", &mut self.rdp_tab, &["Alts", "Multiple RDPs", "Lag And Picture"]);
-        if self.rdp_tab == 0 {
-            let limit = if by_ram <= by_cpu {
-                ("Limited By", "RAM".to_string(), format!("{ram_gb:.0} GB, about 4 GB each"))
-            } else {
-                ("Limited By", "CPU".to_string(), format!("{} threads, about 2 each", e.cores))
-            };
-            let mut items = vec![
-                ("This PC Can Run", format!("About {can}"), "RDPs at once".to_string()),
-                ("Open Now", open_now.to_string(), format!("of {}", plural(r.accounts.len(), "alt", "alts"))),
-                limit,
-            ];
-            if e.base_mhz > 0 {
-                let ghz = e.base_mhz as f32 / 1000.0;
-                items.push(("CPU Speed", format!("{ghz:.1} GHz"), if ghz >= 2.5 { "Fast enough".into() } else { "Under 2.5 GHz, expect fewer".into() }));
-            }
-            stats(ui, &items);
-        card(ui, "Your Alts", "Each one opens with no sound, no drives and no wallpaper, and Windows keys stay on this PC", |ui| {
-            if r.accounts.is_empty() {
-                Frame::new().inner_margin(Margin::same(20)).show(ui, |ui| { ui.label(small("No alts yet. Add one below.")); });
-            }
-            let n = r.accounts.len();
-            let closed = r.accounts.iter().filter(|a| !self.wins.iter().any(|w| w.kind == Kind::Rdp((*a).clone()))).count();
-            if n > 1 {
-                row(ui, "Open Every Alt", &if closed == 0 { "They're all open".to_string() } else { format!("Opens the {} not open yet", plural(closed, "alt", "alts")) }, false, |ui, id| {
-                    ui.add_enabled_ui(closed > 0, |ui| open_all = primary(ui, "Open All").labelled_by(id).clicked());
-                });
-            }
-            for (i, name) in r.accounts.iter().enumerate() {
-                let win = self.wins.iter().find(|w| w.kind == Kind::Rdp(name.clone())).map(|w| w.hwnd);
-                let is_wide = e.config.rdp_wide.contains(name);
-                let pic = self.avatars.texture(ui.ctx(), name);
-                let fr = Frame::new().inner_margin(Margin::symmetric(16, 12)).show(ui, |ui| {
-                    ui.set_width(ui.available_width());
-                    let id = ui.horizontal(|ui| {
-                        avatar(ui, pic.as_ref(), name, 34.0, win.is_some(), CARD);
-                        ui.add_space(4.0);
-                        let id = ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 1.0;
-                            let id = ui.label(semi(name, 13.5).color(TEXT)).id;
-                            ui.label(small(format!("{} · {}", if win.is_some() { "Open" } else { "Closed" }, crate::rdp::address(name))));
-                            id
-                        }).inner;
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            match win {
-                                Some(h) => if action(ui, "Show", false).labelled_by(id).on_hover_text("Goes to this alt's window").clicked() { show = Some(h); },
-                                None => if primary(ui, "Open").labelled_by(id).clicked() { open = Some(name.clone()); },
-                            }
-                            let sure = armed.as_deref() == Some(name.as_str());
-                            ui.add_enabled_ui(busy.is_none(), |ui| {
-                                if action(ui, if sure { "Click Again To Remove" } else if busy == Some("remove") { "Removing" } else { "Remove" }, false)
-                                    .on_hover_text("Signs the alt out and deletes its Windows account and files, Roblox in it too").clicked() {
-                                    remove = Some(name.clone());
-                                }
-                            });
-                            if action(ui, "Desktop Shortcut", false).on_hover_text("Puts a shortcut on your desktop that opens this alt with these settings, even without Potato").clicked() {
-                                shortcut = Some(name.clone());
-                            }
-                            if action(ui, "Tidy Desktop", false).on_hover_text("Dark mode, a black background, no see-through windows, and a bare taskbar with only File Explorer and your browser. Done in the alt the next time it's open. Hides the taskbar news for the whole PC").clicked() {
-                                tidy = Some(name.clone());
-                            }
-                        });
-                        id
-                    }).inner;
-                    ui.add_space(8.0);
-                    ui.horizontal_wrapped(|ui| {
-                        ui.add_space(42.0);
-                        let mut wd = is_wide;
-                        if segmented(ui, id.with("size"), &mut wd, &[(false, "Normal 1366x768"), (true, "Wide 1800x768")]) {
-                            wide = Some((name.clone(), wd));
-                        }
-                        ui.add_space(8.0);
-                        let mut on = e.config.rdp_startup.contains(name);
-                        if ui.checkbox(&mut on, "Open When I Sign In To Windows").changed() {
-                            startup = Some((name.clone(), on));
-                        }
-                    });
-                });
-                if i + 1 < n {
-                    let rect = fr.response.rect;
-                    ui.painter().hline(rect.x_range().shrink(16.0), rect.bottom(), Stroke::new(1.0, LINE));
+        page_head(ui, "RDPs", "Every alt in its own Windows login, all at once", |ui| {
+            if self.rdp_tab == 0 {
+                if button(ui, Some(Icon::Plus), "New Alt", false, true).on_hover_text("Makes a Windows account for an alt, or adds one you already have").clicked() {
+                    self.adding = !self.adding;
+                }
+                let closed = r.accounts.iter().filter(|a| !self.wins.iter().any(|w| w.kind == Kind::Rdp((*a).clone()))).count();
+                if r.accounts.len() > 1 && closed > 0 {
+                    open_all = button(ui, Some(Icon::Windows), &format!("Open The Other {closed}"), false, false).clicked();
                 }
             }
         });
-        let ok_name = crate::rdp::valid_name(&self.new_name);
-        card(ui, "Add An Alt", "Makes a Windows account for an alt, or type an existing one's name and password", |ui| {
-            Frame::new().inner_margin(Margin::symmetric(16, 14)).show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    let name_id = ui.label(RichText::new("Name").size(13.0).color(FAINT)).id;
-                    let r = ui.add(egui::TextEdit::singleline(&mut self.new_name).align(egui::Align2::LEFT_CENTER).desired_width(190.0).hint_text("Alt3").char_limit(20)).labelled_by(name_id);
-                    ui.add_space(6.0);
-                    let pass_id = ui.label(RichText::new("Password").size(13.0).color(FAINT)).id;
-                    ui.add(egui::TextEdit::singleline(&mut self.new_pass).align(egui::Align2::LEFT_CENTER).desired_width(190.0).password(true)).labelled_by(pass_id);
-                    ui.add_space(6.0);
-                    let ready = ok_name && !self.new_pass.is_empty() && busy.is_none();
-                    ui.add_enabled_ui(ready, |ui| add = primary(ui, if busy == Some("add") { "Adding" } else { "Add Alt" }).clicked());
-                    if !self.new_name.is_empty() && !ok_name && !r.has_focus() {
-                        ui.label(RichText::new("Names can't have / \\ [ ] : ; | = , + * ? < > @").size(12.5).color(BAD));
-                    }
+        tabs(ui, &mut self.rdp_tab, &["Alts", "Multiple RDPs", "Lag And Picture"]);
+        ui.add_space(10.0);
+        if self.rdp_tab == 0 {
+            let limit = if by_ram <= by_cpu { format!("RAM, {ram_gb:.0} GB") } else { format!("CPU, {} threads", e.cores) };
+            let mut items = vec![("This PC Can Run", format!("About {can} at once")), ("Open Now", format!("{open_now} of {}", r.accounts.len())), ("Limited By", limit)];
+            if e.base_mhz > 0 {
+                let ghz = e.base_mhz as f32 / 1000.0;
+                items.push(("CPU Speed", format!("{ghz:.1} GHz{}", if ghz >= 2.5 { "" } else { ", slow" })));
+            }
+            facts(ui, &items);
+            let ok_name = crate::rdp::valid_name(&self.new_name);
+            if self.adding || r.accounts.is_empty() {
+                card(ui, "New Alt", "Makes a Windows account for an alt, or type an existing one's name and password", |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        let name_id = ui.label(RichText::new("Name").size(13.0).color(FAINT)).id;
+                        let b = ui.add(egui::TextEdit::singleline(&mut self.new_name).align(egui::Align2::LEFT_CENTER).desired_width(190.0).hint_text("Alt3").char_limit(20)).labelled_by(name_id);
+                        ui.add_space(6.0);
+                        let pass_id = ui.label(RichText::new("Password").size(13.0).color(FAINT)).id;
+                        ui.add(egui::TextEdit::singleline(&mut self.new_pass).align(egui::Align2::LEFT_CENTER).desired_width(190.0).password(true)).labelled_by(pass_id);
+                        ui.add_space(6.0);
+                        let ready = ok_name && !self.new_pass.is_empty() && busy.is_none();
+                        ui.add_enabled_ui(ready, |ui| add = primary(ui, if busy == Some("add") { "Adding" } else { "Add Alt" }).clicked());
+                        if !self.new_name.is_empty() && !ok_name && !b.has_focus() {
+                            ui.label(RichText::new("Names can't have / \\ [ ] : ; | = , + * ? < > @").size(12.5).color(BAD));
+                        }
+                    });
                 });
-            });
-        });
+            }
+            // a table: the alt, its size, whether it opens by itself, and its buttons
+            let full = ui.available_width();
+            let (size_w, start_w, end_w) = (236.0, 130.0, 160.0);
+            let name_w = full - size_w - start_w - end_w;
+            let (head, _) = ui.allocate_exact_size(vec2(full, 38.0), Sense::hover());
+            ui.painter().rect_filled(head, 14.0, CARD);
+            for (x, t) in [(14.0, "Alt"), (name_w, "Size"), (name_w + size_w, "Opens By Itself")] {
+                ui.painter().text(egui::pos2(head.left() + x, head.center().y), egui::Align2::LEFT_CENTER, t, egui::FontId::new(12.5, egui::FontFamily::Name("medium".into())), FAINT);
+            }
+            ui.spacing_mut().item_spacing.y = 0.0;
+            for name in &r.accounts {
+                let win = self.wins.iter().find(|w| w.kind == Kind::Rdp(name.clone())).map(|w| w.hwnd);
+                let pic = self.avatars.texture(ui.ctx(), name);
+                let (rect, _) = ui.allocate_exact_size(vec2(full, 72.0), Sense::hover());
+                let mid = rect.center().y;
+                let p = ui.painter().clone();
+                p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE));
+                paint_avatar(&p, pic.as_ref(), name, egui::pos2(rect.left() + 34.0, mid), 40.0, win.is_some(), CANVAS);
+                line_at(&p, egui::pos2(rect.left() + 66.0, mid - 10.0), name, semi_font(14.5), TEXT, name_w - 76.0);
+                line_at(&p, egui::pos2(rect.left() + 66.0, mid + 11.0), &format!("{} at {}", if win.is_some() { "Open" } else { "Closed" }, crate::rdp::address(name)), egui::FontId::proportional(12.5), FAINT, name_w - 76.0);
+                let spot = |x: f32, w: f32| egui::Rect::from_min_size(egui::pos2(rect.left() + x, rect.top()), vec2(w, rect.height()));
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                let mut wd = e.config.rdp_wide.contains(name);
+                let cell = &mut ui.new_child(egui::UiBuilder::new().id_salt(("size", name)).max_rect(spot(name_w, size_w)).layout(left));
+                if segmented(cell, egui::Id::unique(("rdp-size", name)), &mut wd, &[(false, "1366x768"), (true, "1800x768")]) {
+                    wide = Some((name.clone(), wd));
+                }
+                let mut on = e.config.rdp_startup.contains(name);
+                let knob = egui::Rect::from_min_size(egui::pos2(rect.left() + name_w + size_w, mid - SWITCH.y / 2.0), SWITCH);
+                if switch_at(ui, knob, &format!("Open {name} When I Sign In To Windows"), &mut on) {
+                    startup = Some((name.clone(), on));
+                }
+                let cell = &mut ui.new_child(egui::UiBuilder::new().id_salt(("end", name)).max_rect(spot(name_w + size_w + start_w, end_w)).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                let sure = armed.as_deref() == Some(name.as_str());
+                let ui = cell;
+                more_menu(ui, &format!("More For {name}"), |ui| {
+                    if menu_item(ui, Icon::Open, "Desktop Shortcut").on_hover_text("Puts a shortcut on your desktop that opens this alt with these settings, even without Potato").clicked() {
+                        shortcut = Some(name.clone());
+                    }
+                    if menu_item(ui, Icon::Brush, "Tidy Desktop").on_hover_text("Dark mode, a black background, no see-through windows, and a bare taskbar with only File Explorer and your browser. Done in the alt the next time it's open. Hides the taskbar news for the whole PC").clicked() {
+                        tidy = Some(name.clone());
+                    }
+                    ui.add_enabled_ui(busy.is_none(), |ui| {
+                        if menu_item(ui, Icon::Delete, "Remove").on_hover_text("Signs the alt out and deletes its Windows account and files, Roblox in it too").clicked() {
+                            remove = Some(name.clone());
+                        }
+                    });
+                });
+                if sure || busy == Some("remove") {
+                    ui.add_enabled_ui(busy.is_none(), |ui| {
+                        if button(ui, None, if sure { "Click Again" } else { "Removing" }, !sure, false).on_hover_text("Click again to remove it").clicked() {
+                            remove = Some(name.clone());
+                        }
+                    });
+                } else {
+                    match win {
+                        Some(h) => if action(ui, "Show", false).on_hover_text("Goes to this alt's window").clicked() { show = Some(h); },
+                        None => if primary(ui, "Open").clicked() { open = Some(name.clone()); },
+                    }
+                }
+            }
+            if r.accounts.is_empty() {
+                empty(ui, Icon::Desktop, "No Alts Yet", "Add one above");
+            }
         }
         if self.rdp_tab == 1 {
-        let running = r.service == "Running";
             let service = if r.service.is_empty() { "Missing".to_string() } else { r.service.clone() };
             let multiple = match r.patch { Patch::Patched => "On", Patch::Unknown => "Checking", _ => "Off" };
-            stats(ui, &[
-                ("Multiple RDPs", multiple.to_string(), if r.patch == Patch::Patched { "Every alt can be signed in" } else if r.patch == Patch::Unknown { "" } else { "One signed in at a time" }.into()),
-                ("RDP Service", service, if running { "Alts can connect" } else { "Alts can't connect. Restart it below" }.into()),
-                ("Listening", if r.listening { format!("Port {}", r.port) } else { "No".into() }, if r.listening { "Ready for RDPs" } else { "Restart the RDP service below" }.into()),
-                ("Windows", r.windows.split(", ").next().unwrap_or_default().to_string(), r.windows.split(", ").nth(1).unwrap_or_default().to_string()),
-            ]);
-        card(ui, "Settings And Fixes", "", |ui| {
+            facts(ui, &[("Multiple RDPs", multiple.to_string()), ("RDP Service", service), ("Listening", if r.listening { format!("Port {}", r.port) } else { "No".into() }), ("Windows", r.windows.replace(", ", " "))]);
+        card(ui, "", "", |ui| {
             let (note, can_patch) = match r.patch {
                 Patch::Patched => ("On. All your RDPs can be signed in at once. Potato warns you if a Windows update turns it off", false),
                 Patch::Unpatched => ("Windows only lets one RDP be signed in at a time. This lets all of them, and keeps working after Windows updates. Open RDPs disconnect for a second, and Roblox keeps running", true),
                 Patch::Unsupported => ("This only works on PCs with an Intel or AMD CPU, so only one RDP can be signed in at a time", false),
                 Patch::Unknown => ("Checking Windows", false),
             };
-            row(ui, "Allow Multiple RDPs", note, false, |ui, id| {
+            row(ui, Icon::Desktop, "Allow Multiple RDPs", note, |ui, id| {
                 if can_patch {
-                    ui.add_enabled_ui(busy.is_none(), |ui| patch = button(ui, if busy == Some("patch") { "Turning On" } else { "Turn On" }, busy == Some("patch"), true).labelled_by(id).clicked());
+                    ui.add_enabled_ui(busy.is_none(), |ui| patch = button(ui, None, if busy == Some("patch") { "Turning On" } else { "Turn On" }, busy == Some("patch"), true).labelled_by(id).clicked());
                 } else if r.patch == Patch::Patched && r.can_undo {
                     ui.add_enabled_ui(busy.is_none(), |ui| undo = action(ui, if busy == Some("undo") { "Turning Off" } else { "Turn Off" }, busy == Some("undo")).labelled_by(id).clicked());
                 }
             });
-            self.updates_row(ui, e, false);
-            row(ui, "Restart The RDP Service", "Fixes alts that won't connect or are stuck on a black screen. Open RDPs disconnect for a moment, and Roblox keeps running", false, |ui, id| {
+            self.updates_row(ui, e);
+            row(ui, Icon::Restart, "Restart The RDP Service", "Fixes alts that won't connect or are stuck on a black screen. Open RDPs disconnect for a moment, and Roblox keeps running", |ui, id| {
                 ui.add_enabled_ui(busy.is_none(), |ui| restart = action(ui, if busy == Some("restart") { "Restarting" } else { "Restart" }, busy == Some("restart")).labelled_by(id).clicked());
             });
-            row(ui, "Make Every Account Never Expire", "Windows locks local accounts out after 42 days unless they're set to never expire. Potato does this for alts already", false, |ui, id| {
+            row(ui, Icon::Key, "Make Every Account Never Expire", "Windows locks local accounts out after 42 days unless they're set to never expire. Potato does this for alts already", |ui, id| {
                 ui.add_enabled_ui(busy.is_none(), |ui| expire = action(ui, if busy == Some("expire") { "Fixing" } else { "Fix" }, busy == Some("expire")).labelled_by(id).clicked());
             });
             if r.patch != Patch::Unknown && r.service.is_empty() {
-                row(ui, "Repair The RDP Service", "Windows' Remote Desktop service is missing, so no alt can connect. This puts it back", false, |ui, id| {
+                row(ui, Icon::Wrench, "Repair The RDP Service", "Windows' Remote Desktop service is missing, so no alt can connect. This puts it back", |ui, id| {
                     ui.add_enabled_ui(busy.is_none(), |ui| repair = primary(ui, if busy == Some("repair") { "Repairing" } else { "Repair" }).labelled_by(id).clicked());
                 });
             }
-            row(ui, "Max CPU For Each RDP", "Stops one RDP from hogging the CPU. Too low and alts freeze or disconnect. Empty for no limit", true, |ui, id| {
+            row(ui, Icon::Chip, "Max CPU For Each RDP", "Stops one RDP from hogging the CPU. Too low and alts freeze or disconnect. Empty for no limit", |ui, id| {
                 number_box(ui, id, &mut e.config.rdp_cpu_limit, 100, "%", "None");
             });
         });
         }
         if self.rdp_tab == 2 {
-        ui.label(RichText::new("For every RDP on this PC. Reconnect your RDPs after a change").size(13.5).color(DIM));
-        ui.add_space(10.0);
         card(ui, "", "", |ui| {
             ui.add_enabled_ui(busy.is_none(), |ui| {
                 let mut tcp = r.tcp_only;
-                if switch_row(ui, "Use TCP Instead Of UDP", "Fixes RDPs that freeze, lag or go black for a few seconds", false, &mut tcp) {
+                if switch_row(ui, Icon::Plug, "Use TCP Instead Of UDP", "Fixes RDPs that freeze, lag or go black for a few seconds", &mut tcp) {
                     change = Some((crate::rdp::Setting::TcpOnly, tcp.then_some(1)));
                 }
                 let mut fps = r.fps60;
-                if switch_row(ui, "60 FPS In RDPs", "Windows caps RDPs at 30 FPS. 60 looks smoother but uses more CPU. Restart the PC to use it", false, &mut fps) {
+                if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Windows caps RDPs at 30 FPS. 60 looks smoother but uses more CPU. Restart the PC to use it", &mut fps) {
                     change = Some((crate::rdp::Setting::Fps60, fps.then_some(15)));
                 }
-                row(ui, "Picture Quality", "Lower uses less CPU for every RDP", false, |ui, id| {
+                row(ui, Icon::Picture, "Picture Quality", "Lower uses less CPU for every RDP", |ui, id| {
                     let mut q = r.quality;
                     let options = [(None, "Windows Default".to_string()), (Some(4), "Low".into()), (Some(3), "Medium".into()), (Some(2), "High".into()), (Some(1), "Lossless".into())];
                     if dropdown(ui, "rdp-quality", id, &mut q, &options) {
                         change = Some((crate::rdp::Setting::Quality, q));
                     }
                 });
-                row(ui, "Compression", "Your RDPs never leave this PC, so Off saves CPU and loses nothing", false, |ui, id| {
+                row(ui, Icon::Zip, "Compression", "Your RDPs never leave this PC, so Off saves CPU and loses nothing", |ui, id| {
                     let mut c = r.compression;
                     let options = [(None, "Windows Default".to_string()), (Some(0), "Off".into()), (Some(1), "Less Memory".into()), (Some(2), "Balanced".into()), (Some(3), "Less Bandwidth".into())];
                     if dropdown(ui, "rdp-compression", id, &mut c, &options) {
@@ -1534,7 +1539,7 @@ impl App {
                     }
                 });
                 let mut hide = r.hide_alts;
-                if switch_row(ui, "Hide Alts On The Sign-In Screen", "Your alts stop showing when Windows starts. They still open in RDP, and you're never hidden", true, &mut hide) {
+                if switch_row(ui, Icon::Hide, "Hide Alts On The Sign-In Screen", "Your alts stop showing when Windows starts. They still open in RDP, and you're never hidden", &mut hide) {
                     change = Some((crate::rdp::Setting::HideAlts, hide.then_some(0)));
                 }
             });

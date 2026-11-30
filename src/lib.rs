@@ -22,6 +22,7 @@ pub mod rejoin;
 pub mod report;
 pub mod card;
 pub mod rdp;
+pub mod live;
 pub mod power;
 pub mod avatars;
 pub mod preview_shared;

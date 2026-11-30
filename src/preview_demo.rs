@@ -26,3 +26,19 @@ impl Thumbs {
 
     pub fn end_frame(&mut self) {}
 }
+
+/// A picture in place of the live one: `potato-demo/<name>.png` in the temp folder (tests/window.rs puts them there).
+pub fn stand_in(ui: &eframe::egui::Ui, name: &str, rect: eframe::egui::Rect) {
+    use eframe::egui;
+    let id = egui::Id::unique(("stand-in", name));
+    let tex = ui.data(|d| d.get_temp::<egui::TextureHandle>(id)).or_else(|| {
+        let img = crate::avatars::decode(&std::fs::read(std::env::temp_dir().join("potato-demo").join(format!("{name}.png"))).ok()?)?;
+        let t = ui.ctx().load_texture(name, img, egui::TextureOptions::LINEAR);
+        ui.data_mut(|d| d.insert_temp(id, t.clone()));
+        Some(t)
+    });
+    if let Some(t) = tex {
+        let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+        ui.painter().image(t.id(), rect, uv, egui::Color32::WHITE);
+    }
+}

@@ -33,6 +33,20 @@ fn data_dir() -> std::path::PathBuf {
                 format!("[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1537690962, universeid:601130232, userid:{id}, joinid:x\n")).unwrap();
             std::thread::sleep(std::time::Duration::from_millis(1100));
         }
+        // pictures of real Remote Desktop windows in place of the live ones, which only Windows has (if someone put
+        // some in target/stand-ins)
+        if let Ok(dir) = std::fs::read_dir(std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target").join("stand-ins")) {
+            for f in dir.flatten() {
+                let _ = std::fs::copy(f.path(), std::env::temp_dir().join("potato-demo").join(f.file_name()));
+            }
+        }
+        for (name, id, universe) in [("Roblox", 1u64, 994732206u64), ("Main", 156, 3317771874), ("Alt1", 2, 601130232), ("Alt2", 3, 601130232)] {
+            let logs = std::env::temp_dir().join("potato-demo").join(name).join("Roblox").join("logs");
+            let _ = std::fs::remove_dir_all(&logs);
+            std::fs::create_dir_all(&logs).unwrap();
+            std::fs::write(logs.join("0.1_20261126T100000Z_Player_X_last.log"),
+                format!("[FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1, universeid:{universe}, userid:{id}, joinid:x\n")).unwrap();
+        }
         d
     }).clone()
 }
@@ -60,6 +74,7 @@ fn save(h: &mut Harness<'static, potato::app::App>, name: &str) {
 fn draw_the_window() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness([1180.0, 800.0]);   // the window's own size when it opens
+    steps(&mut h, 2100);   // the graphs fill in
     for size in ["Small", "Medium", "Large"] {
         h.get_by_role_and_label(egui::accesskit::Role::RadioButton, size).click();
         h.run_steps(4);
@@ -73,8 +88,17 @@ fn draw_the_window() {
         h.run_steps(1);
     }
     save(&mut h, "toast");
-    save(&mut harness([1920.0, 1000.0]), "maximized");
-    let mut h = harness([1000.0, 1100.0]);
+    let mut h = harness([1920.0, 1000.0]);
+    steps(&mut h, 2100);
+    save(&mut h, "maximized");
+    let mut h = harness([900.0, 600.0]);   // as small as it goes
+    save(&mut h, "smallest");
+    for _ in 0..7 {   // the keyboard's ring
+        h.key_press(egui::Key::Tab);
+        h.run_steps(2);
+    }
+    save(&mut h, "keyboard");
+    let mut h = harness([1180.0, 860.0]);
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "Accounts").click();
     h.run_steps(4);
     save(&mut h, "accounts");
@@ -90,12 +114,12 @@ fn draw_the_window() {
         h.run_steps(1);
     }
     assert_eq!(saved()["accounts"]["roblox:261"]["priority"], "idle", "Shedletsky's own priority saved");
-    let mut h = harness([1000.0, 1300.0]);
+    let mut h = harness([1180.0, 800.0]);
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "Performance").click();
     h.run_steps(4);
     steps(&mut h, 14);
     save(&mut h, "whole-pc");
-    let mut h = harness([1000.0, 1100.0]);
+    let mut h = harness([1180.0, 860.0]);
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "RDPs").click();
     h.run_steps(4);
     save(&mut h, "rdp");
@@ -118,7 +142,7 @@ fn saved() -> serde_json::Value {
 fn click_and_type_everywhere() {
     use egui::accesskit::Role;
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
-    let mut h = harness([1400.0, 1100.0]);
+    let mut h = harness([1400.0, 900.0]);
     // Overview: free one tile's RAM, then every picture size really changes the pictures
     h.get_all_by_label("Free RAM").next().expect("a tile with Free RAM").click();
     let mut said = false;
@@ -138,7 +162,7 @@ fn click_and_type_everywhere() {
         widths.push(width(&h));
     }
     assert!(widths[0] < widths[1] && widths[1] < widths[2], "Small, Medium and Large each change the pictures: {widths:?}");
-    // the top bar's buttons each do something
+    // the command bar's buttons each do something
     h.get_by_label("Free PC RAM").click();
     let mut said = false;
     for _ in 0..160 {
@@ -176,12 +200,10 @@ fn click_and_type_everywhere() {
         assert!(h.query_by_role_and_label(Role::Switch, "Potato Runs Alt2").is_some(), "and the list stays open");
     }
     save(&mut h, "clicked-accounts");
-    // the sidebar's account goes straight to its page
-    h.get_by_role_and_label(Role::Tab, "Alt2").click();
+    // a row opens its account's page
+    h.get_by_role_and_label(Role::Button, "Alt2").click();
     steps(&mut h, 4);
     assert!(h.query_by_role_and_label(Role::Switch, "Let Potato Run This Account").is_some(), "Alt2's page");
-    h.get_by_role_and_label(Role::Button, "Accounts").click();   // the top bar's way back
-    steps(&mut h, 4);
     h.get_by_role_and_label(Role::Button, "Alt1").click();
     steps(&mut h, 4);
     h.get_by_role_and_label(Role::RadioButton, "Max Savings").click();
@@ -194,9 +216,13 @@ fn click_and_type_everywhere() {
     h.get_by_label("FPS Cap").type_text("45 fps");
     steps(&mut h, 4);
     assert_eq!(saved()["accounts"]["S-1-5-21-3"]["fpsCap"], 45, "typing 45 fps saves 45");
-    h.get_by_role_and_label(Role::RadioButton, "Low").click();   // priority
+    h.get_by_role_and_label(Role::RadioButton, "Low").scroll_to_me();   // priority, further down the panel
+    steps(&mut h, 20);
+    h.get_by_role_and_label(Role::RadioButton, "Low").click();
     steps(&mut h, 4);
     assert_eq!(saved()["accounts"]["S-1-5-21-3"]["priority"], "idle");
+    h.get_by_role_and_label(Role::Switch, "Mute").scroll_to_me();
+    steps(&mut h, 20);
     h.get_by_role_and_label(Role::Switch, "Mute").click();
     steps(&mut h, 4);
     assert_eq!(saved()["accounts"]["S-1-5-21-3"]["mute"], false, "Mute switch flips");
@@ -222,7 +248,7 @@ fn click_and_type_everywhere() {
     assert!(potato::power::read().updates_off && saved()["blockUpdates"] == true, "Stop Windows Updates stops them and remembers it");
     assert!(h.query_all_by_label_contains("Microsoft Store").count() >= 2, "and warns about the Microsoft Store, on the page and when it's done");
     save(&mut h, "performance-windows");
-    h.get_by_role_and_label(Role::Tab, "RAM, CPU And Restarts").click();
+    h.get_by_role_and_label(Role::Tab, "Fine Tune").click();
     steps(&mut h, 4);
     h.get_by_label("Cores For RDPs And Macros").click();
     steps(&mut h, 4);
@@ -253,27 +279,32 @@ fn click_and_type_everywhere() {
     assert!(!potato::power::read().updates_off && saved()["blockUpdates"] == false, "Undo turns updates back on");
     h.get_by_role_and_label(Role::Tab, "Alts").click();
     steps(&mut h, 4);
-    h.get_all_by_role_and_label(Role::RadioButton, "Wide 1800x768").next().expect("Alt1's size").scroll_to_me();
+    h.get_all_by_role_and_label(Role::RadioButton, "1800x768").next().expect("Alt1's size").scroll_to_me();
     steps(&mut h, 4);
-    h.get_all_by_role_and_label(Role::RadioButton, "Wide 1800x768").next().unwrap().click();
+    h.get_all_by_role_and_label(Role::RadioButton, "1800x768").next().unwrap().click();
     steps(&mut h, 4);
     assert_eq!(saved()["rdpWide"], serde_json::json!(["Alt1"]));
     let file = std::fs::read_to_string(data_dir().join("Potato").join("rdp").join("Alt1.rdp")).expect("Alt1.rdp written");
     for line in ["desktopwidth:i:1800", "audiomode:i:2", "redirectdrives:i:0", "disable wallpaper:i:1", "keyboardhook:i:0"] {
         assert!(file.contains(line), "{line}");
     }
-    h.get_all_by_label("Open When I Sign In To Windows").next().expect("Alt1's checkbox").click();
+    h.get_by_role_and_label(Role::Switch, "Open Alt1 When I Sign In To Windows").click();
     steps(&mut h, 4);
-    assert_eq!(saved()["rdpStartup"], serde_json::json!(["Alt1"]), "the sign-in checkbox saves");
-    h.get_all_by_label("Desktop Shortcut").next().unwrap().click();
+    assert_eq!(saved()["rdpStartup"], serde_json::json!(["Alt1"]), "the sign-in switch saves");
+    h.get_by_label("More For Alt1").click();
+    steps(&mut h, 4);
+    save(&mut h, "rdp-menu");
+    h.get_by_label("Desktop Shortcut").click();
     steps(&mut h, 6);
     assert!(h.query_by_label_contains("On Your Desktop").is_some(), "the shortcut says where it went");
-    h.get_all_by_label("Remove").next().unwrap().click();
-    steps(&mut h, 2);
-    h.get_by_label("Click Again To Remove").click();
+    h.get_by_label("More For Alt1").click();
+    steps(&mut h, 4);
+    h.get_by_label("Remove").click();
+    steps(&mut h, 4);
+    h.get_by_label("Click Again").click();
     steps(&mut h, 30);
     assert!(h.query_by_label_contains("Removed The Alt").is_some(), "Remove asks twice, then removes");
-    h.get_by_role_and_label(Role::Button, "Add Alt").scroll_to_me();   // below the fold since the RDP Status card
+    h.get_by_role_and_label(Role::Button, "New Alt").click();
     steps(&mut h, 4);
     h.get_by_role_and_label(Role::TextInput, "Name").focus();
     steps(&mut h, 2);
@@ -287,10 +318,10 @@ fn click_and_type_everywhere() {
     h.get_by_role_and_label(Role::Button, "Add Alt").click();
     steps(&mut h, 30);
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "Name").value().as_deref(), Some(""), "the name box clears once the account is made");
-    if h.query_by_label_contains("not open yet").is_some() {
-        h.get_by_role_and_label(Role::Button, "Open Every Alt").click();
+    if let Some(b) = h.query_by_label_contains("Open The Other") {
+        b.click();
         steps(&mut h, 6);
-        assert!(h.query_by_label_contains("Remote Desktop").is_some(), "Open All tried to open them (no Remote Desktop app off Windows)");
+        assert!(h.query_by_label_contains("Remote Desktop").is_some(), "it tried to open them (no Remote Desktop app off Windows)");
     }
     save(&mut h, "clicked-rdp");
 

@@ -80,6 +80,8 @@ pub struct Engine {
     /// the Roblox user id each client plays as (PID -> id), from its log; several Roblox accounts can share
     /// one Windows user (Roblox Account Manager), and each can have its own CPU settings
     pub roblox_ids: HashMap<u32, u64>,
+    /// the game each client is in (PID -> universe id), from the same log line
+    pub games: HashMap<u32, u64>,
     /// what each client's CPU settings were last set to, so they're only set again when something changes
     cpu_set: HashMap<u32, (Priority, Option<u64>, bool)>,
     /// cores set on each Remote Desktop window and macro (None: every core)
@@ -151,7 +153,7 @@ impl Engine {
             rdp: Default::default(),
             note: String::new(),
             cpu_pct: HashMap::new(),
-            restarts: HashMap::new(), roblox_ids: HashMap::new(),
+            restarts: HashMap::new(), roblox_ids: HashMap::new(), games: HashMap::new(),
             cpu_set: HashMap::new(),
             helper_set: HashMap::new(),
             cpu_seen: HashMap::new(),
@@ -305,6 +307,7 @@ impl Engine {
     fn find_roblox_ids(&mut self) {
         let pids: HashSet<u32> = self.clients.iter().map(|c| c.pid).collect();
         self.roblox_ids.retain(|pid, _| pids.contains(pid));
+        self.games.retain(|pid, _| pids.contains(pid));
         for c in &self.clients {
             if self.roblox_ids.contains_key(&c.pid) {
                 continue;
@@ -312,8 +315,10 @@ impl Engine {
             // shortcut: the log is matched by start time, so two clients opened within the same second can swap
             // names; matching by the log file the process holds open would fix that if it ever shows up
             let id = self.profiles.iter().find(|p| p.sid == c.sid)
-                .and_then(|p| files::client_log(&p.local, c.started)).and_then(|log| files::log_user_id(&log));
-            if let Some(id) = id {
+                .and_then(|p| files::client_log(&p.local, c.started)).and_then(|log| files::log_join(&log));
+            if let Some((id, game)) = id {
+                // shortcut: the game it first joined; a teleport to another game isn't followed
+                self.games.extend(game.map(|g| (c.pid, g)));
                 self.roblox_ids.insert(c.pid, id);
             }
         }
