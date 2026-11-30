@@ -1,6 +1,6 @@
 //! Open Maximized. Windows only lets a program move windows in its own login session, so the main app does
 //! its own session and a hidden copy of Potato (`Potato.exe --helper`) runs in every other one, RDP logins
-//! included. A scheduled task starts that copy whenever any user logs on.
+//! included. It's one of Windows' startup programs, so Windows starts it whenever any user logs on.
 
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
@@ -15,7 +15,6 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{BOOL, PWSTR, w};
 
-const TASK: &str = "Potato Helper";
 /// a new Roblox window is kept maximized this long (Roblox resizes itself while it loads), then left alone
 const SETTLE: Duration = Duration::from_secs(30);
 
@@ -77,6 +76,7 @@ pub fn run() {
     let me = crate::system::current_sid();
     let mut m = Maximizer::default();
     let mut jobs = SessionJobs::default();
+    crate::rdp::open_startup(&me);   // this login just started: open the alts picked for it
     loop {
         let config = std::fs::read_to_string(crate::engine::config_path()).map(|t| crate::config::Config::from_json(&t)).unwrap_or_default();
         let a = config.account(&me);
@@ -345,12 +345,14 @@ pub fn running_here() -> bool {
     })
 }
 
-/// Copy Potato next to its settings and register the logon task, then start it in every session that's
-/// already logged on. Returns false if Windows refused (needs admin).
+/// Copy Potato into Program Files (only an admin can change it there) and add it to Windows' startup programs, so
+/// Windows itself opens `--helper` in every login, RDPs included, and anyone can see or turn it off in Task Manager's
+/// Startup tab. Alts already signed in get it the next time they sign in. Returns false if Windows refused (needs
+/// admin). Older Potatos used a hidden scheduled task running a copy in ProgramData, which Defender took for malware.
 pub fn install() -> bool {
     let Ok(me) = std::env::current_exe() else { return false };
     let exe = crate::engine::installed_exe();
-    if std::fs::read(&me).ok() != std::fs::read(&exe).ok() {
+    if me != exe && std::fs::read(&me).ok() != std::fs::read(&exe).ok() {
         let _ = std::fs::create_dir_all(exe.parent().unwrap());
         let _ = std::fs::rename(&exe, exe.with_extension("old"));   // a running helper's exe can be renamed, not overwritten
         if std::fs::copy(&me, &exe).is_err() {
@@ -358,19 +360,27 @@ pub fn install() -> bool {
         }
         let _ = std::fs::remove_file(exe.with_extension("old"));
     }
-    // every member of Users, at their own logon, in their own session, without admin rights
-    let xml = format!(r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers><LogonTrigger><Enabled>true</Enabled></LogonTrigger></Triggers>
-  <Principals><Principal id="Users"><GroupId>S-1-5-32-545</GroupId><RunLevel>LeastPrivilege</RunLevel></Principal></Principals>
-  <Settings><MultipleInstancesPolicy>Parallel</MultipleInstancesPolicy><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries>
-    <StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT0S</ExecutionTimeLimit><Hidden>true</Hidden></Settings>
-  <Actions Context="Users"><Exec><Command>{}</Command><Arguments>--helper</Arguments></Exec></Actions>
-</Task>"#, exe.display());
-    crate::system::set_task(TASK, Some(&xml)) && crate::system::run("schtasks", &["/Run", "/TN", TASK])
+    remove_old();
+    crate::system::set_startup(Some(&format!("\"{}\" --helper", exe.display())))
 }
 
-/// Remove the logon task. Running helpers stay idle until their user logs off.
+/// Take the helper out of Windows' startup programs. Running helpers stay idle until their user logs off.
 pub fn uninstall() {
-    crate::system::set_task(TASK, None);
+    remove_old();
+    crate::system::set_startup(None);
+}
+
+/// An older Potato's hidden task and its copy of the exe. Deleting a task closes what it started, so a helper still
+/// running from it (the copy can't be deleted then) is left until that login ends; the next start finishes the job.
+fn remove_old() {
+    const OLD_TASK: &str = "Potato Helper";
+    let old = crate::engine::config_path().with_file_name("Potato.exe");
+    if std::env::current_exe().is_ok_and(|me| me == old) {
+        return;
+    }
+    let gone = !old.exists() || std::fs::remove_file(&old).is_ok();
+    if crate::system::task_exists(OLD_TASK) {
+        crate::system::run("schtasks", if gone { &["/Delete", "/TN", OLD_TASK, "/F"] } else { &["/Change", "/TN", OLD_TASK, "/DISABLE"] });
+    }
+    crate::system::delete_task("Potato Open Remote Desktops");   // the helper opens them now
 }

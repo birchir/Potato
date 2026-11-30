@@ -163,7 +163,7 @@ pub fn apply(local: &Path, plan: &Plan) -> io::Result<usize> {
 }
 
 /// Windows file time (100 ns steps since 1601) for a moment.
-fn file_time(t: std::time::SystemTime) -> u64 {
+pub fn file_time(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos() as u64 / 100 + 116_444_736_000_000_000)
 }
 
@@ -180,9 +180,28 @@ pub fn client_log(local: &Path, started: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&fs::read(best.1).ok()?).into_owned())
 }
 
+/// The Roblox user id a client plays as, from its log (the line Bloxstrap reads too:
+/// `[FLog::GameJoinLoadTime] Report game_join_loadtime: ... universeid:N, ... userid:N`). It's there once the
+/// client has joined a game; several Roblox accounts under one Windows user each have their own log.
+pub fn log_user_id(log: &str) -> Option<u64> {
+    log.lines().rev().filter(|l| l.contains("game_join_loadtime")).find_map(|l| {
+        let rest = &l[l.find("userid:")? + 7..];
+        rest[..rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len())].parse().ok().filter(|id| *id > 0)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_user_id_from_log() {
+        let log = "2026-11-26T10:00:01Z,1,2,0 [FLog::Output] ! Joining game 'aaaaaaaa-1111-2222-3333-444444444444' place 1537690962 at 1.2.3.4\n\
+                   2026-11-26T10:00:09Z,1,2,0 [FLog::GameJoinLoadTime] Report game_join_loadtime: placeid:1537690962, gameid:x, universeid:601130232, ugcgame:1, userid:4321, joinid:y\n";
+        assert_eq!(log_user_id(log), Some(4321));
+        assert_eq!(log_user_id("[FLog::Output] ! Joining game 'x' place 1 at 1.2.3.4"), None, "not in a game yet");
+        assert_eq!(log_user_id("[FLog::GameJoinLoadTime] Report game_join_loadtime: userid:0"), None);
+    }
 
     fn temp(name: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("potato-test-{name}-{}", std::process::id()));

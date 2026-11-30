@@ -291,7 +291,8 @@ if ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\VisualStudio\14.0\VC\Runtimes\x6
 }
 $x = Join-Path $env:TEMP 'potato_termwrap'
 Remove-Item $x -Recurse -Force -ErrorAction SilentlyContinue
-Expand-Archive $env:POTATO_ZIP $x
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[IO.Compression.ZipFile]::ExtractToDirectory($env:POTATO_ZIP, $x)
 $d = "$env:ProgramFiles\RDP Wrapper"
 New-Item -ItemType Directory -Force $d | Out-Null
 Copy-Item "$x\x64\TermWrap.dll", "$x\x64\Zydis.dll" $d -Force
@@ -447,7 +448,10 @@ pub fn write_file(name: &str, wide: bool) -> Result<PathBuf, String> {
     let dir = store().join("rdp");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("{name}.rdp"));
-    std::fs::write(&file, rdp_file(name, wide)).map_err(|e| e.to_string())?;
+    let text = rdp_file(name, wide);
+    if std::fs::read_to_string(&file).ok().as_deref() != Some(&text) {   // the helper isn't an admin and can't write it, only open it
+        std::fs::write(&file, text).map_err(|e| e.to_string())?;
+    }
     system::trust_rdp_file(&address(name));
     Ok(file)
 }
@@ -572,45 +576,17 @@ pub fn capacity(cores: usize, logical: usize, ram_gb: f64) -> (usize, usize) {
     (cpu, ram)
 }
 
-const STARTUP_TASK: &str = "Potato Open Remote Desktops";
-
-/// The logon task that opens the picked accounts (`Potato.exe --open-rdp`) when this Windows user signs in, or
-/// None when no account is picked. Runs elevated (no prompt for an admin) so it can rewrite the .rdp files.
-pub fn startup_task(sid: &str, exe: &Path, any: bool) -> Option<String> {
-    any.then(|| format!(r#"<?xml version="1.0" encoding="UTF-16"?>
-<Task version="1.2" xmlns="http://schemas.microsoft.com/windows/2004/02/mit/task">
-  <Triggers><LogonTrigger><Enabled>true</Enabled><UserId>{sid}</UserId><Delay>PT15S</Delay></LogonTrigger></Triggers>
-  <Principals><Principal id="Me"><UserId>{sid}</UserId><LogonType>InteractiveToken</LogonType><RunLevel>HighestAvailable</RunLevel></Principal></Principals>
-  <Settings><DisallowStartIfOnBatteries>false</DisallowStartIfOnBatteries><StopIfGoingOnBatteries>false</StopIfGoingOnBatteries><ExecutionTimeLimit>PT10M</ExecutionTimeLimit></Settings>
-  <Actions Context="Me"><Exec><Command>{}</Command><Arguments>--open-rdp</Arguments></Exec></Actions>
-</Task>"#, exe.display()))
-}
-
-/// Keep the logon task in step with the picked accounts.
-pub fn save_startup(any: bool) -> bool {
-    system::set_task(STARTUP_TASK, startup_task(&system::current_sid(), &crate::engine::installed_exe(), any).as_deref())
-}
-
-/// `Potato.exe --open-rdp`, at sign in: open each picked account, a few seconds apart so mstsc isn't swamped.
-pub fn open_startup() {
+/// Open each picked alt when the Windows user who picked them signs in (the helper calls this as it starts), a few
+/// seconds apart so mstsc isn't swamped.
+pub fn open_startup(me: &str) {
     let config = std::fs::read_to_string(crate::engine::config_path()).map(|t| crate::config::Config::from_json(&t)).unwrap_or_default();
+    if config.rdp_startup_user != me {
+        return;   // every alt's login runs the helper too
+    }
     for name in &config.rdp_startup {
-        let _ = open(name, config.rdp_wide.contains(name));
         std::thread::sleep(std::time::Duration::from_secs(5));
+        let _ = open(name, config.rdp_wide.contains(name));
     }
-}
-
-/// Standard base64 (for PowerShell's -EncodedCommand).
-pub fn base64(bytes: &[u8]) -> String {
-    const ABC: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for c in bytes.chunks(3) {
-        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
-        for i in 0..4 {
-            out.push(if i <= c.len() { ABC[(n >> (18 - 6 * i) & 63) as usize] as char } else { '=' });
-        }
-    }
-    out
 }
 
 #[cfg(test)]
@@ -652,14 +628,6 @@ mod tests {
     }
 
     #[test]
-    fn startup_task_only_when_picked() {
-        assert_eq!(startup_task("S-1", Path::new("C:\\P\\Potato.exe"), false), None);
-        let xml = startup_task("S-1-5-21-9", Path::new("C:\\P\\Potato.exe"), true).unwrap();
-        assert!(xml.contains("<UserId>S-1-5-21-9</UserId><Delay>"));
-        assert!(xml.contains("<Command>C:\\P\\Potato.exe</Command><Arguments>--open-rdp</Arguments>"));
-    }
-
-    #[test]
     fn rdp_plus_args_match_the_users_shortcut() {
         let a = address("Alt1");
         assert_eq!(rdp_plus_args("Alt1", false),
@@ -698,11 +666,6 @@ mod tests {
         }
         assert!(valid_name("Alt 1") && valid_name("alt_2"));
         assert!(!valid_name("") && !valid_name("...") && !valid_name("a/b") && !valid_name("averyveryverylongname1"));
-    }
-
-    #[test]
-    fn base64_matches_the_standard() {
-        assert_eq!([base64(b""), base64(b"f"), base64(b"fo"), base64(b"foo"), base64(b"foobar")], ["", "Zg==", "Zm8=", "Zm9v", "Zm9vYmFy"]);
     }
 }
 
