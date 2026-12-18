@@ -54,6 +54,10 @@ pub struct App {
     /// the alt Remove was clicked on once, and when
     confirm_remove: Option<(String, Instant)>,
     update_dismissed: bool,
+    /// alts the user clicked Open on while RDP Plus is missing, with their sizes: the banner asks to download it first
+    ask_plus: Option<Vec<(String, (u32, u32))>>,
+    /// said Not Now: open alts the old way for the rest of this run, without asking again
+    plus_declined: bool,
     /// what's typed in each account's FPS box
     fps_text: HashMap<String, String>,
     /// what's typed in the boxes whose value only counts once it's complete (a time, a link)
@@ -112,6 +116,8 @@ impl App {
             confirm_restart: None,
             confirm_remove: None,
             update_dismissed: false,
+            ask_plus: None,
+            plus_declined: false,
             fps_text: HashMap::new(),
             shutdown_text: None,
             webhook_text: None,
@@ -391,6 +397,7 @@ impl App {
 
     fn banner(&mut self, ui: &mut Ui, e: &Engine) {
         self.rdp_banner(ui, e);
+        self.plus_banner(ui, e);
         let state = e.update.lock().unwrap().clone();
         let (title, note) = match &state {
             UpdateState::None => return,
@@ -416,6 +423,55 @@ impl App {
             }
             UpdateState::None => {}
         });
+    }
+
+    /// Open alts: through RDP Plus, or when it's missing, ask to download it first (the banner below) instead of
+    /// quietly opening Windows' plain Remote Desktop.
+    fn open_alts(&mut self, e: &mut Engine, names: Vec<String>) {
+        let want: Vec<_> = names.into_iter().map(|n| { let s = e.config.rdp_size(&n); (n, s) }).collect();
+        if want.is_empty() {
+            return;
+        }
+        if !e.rdp.lock().unwrap().plus && !self.plus_declined {
+            self.ask_plus = Some(want);
+            return;
+        }
+        for (name, size) in want {
+            if let Err(m) = crate::rdp::open(&name, size) {
+                e.note = m;
+            }
+        }
+    }
+
+    /// The ask from `open_alts`: download RDP Plus (then open the alts with it), or open them the old way.
+    fn plus_banner(&mut self, ui: &mut Ui, e: &Engine) {
+        let Some(want) = self.ask_plus.clone() else { return };
+        let (busy, plus) = { let r = e.rdp.lock().unwrap(); (r.busy == Some("plus"), r.plus) };
+        if plus && !busy {
+            self.ask_plus = None;   // downloaded (and the alts opened): a failed download keeps the ask up to try again
+            return;
+        }
+        let mut answered = false;
+        Self::notice(ui, false, "Download RDP Plus?",
+            "Potato opens alts with Remote Desktop Plus: signed in by itself, each window named after its alt. It's free and small (260 KB).", |ui| {
+            if button(ui, None, if busy { "Downloading" } else { "Download RDP Plus" }, busy, true).clicked() {
+                let open = want.clone();
+                engine::refresh_rdp(e.rdp.clone(), Some("plus"), move || {
+                    crate::rdp::download_rdp_plus()?;
+                    open.iter().try_for_each(|(n, s)| crate::rdp::open(n, *s))
+                });
+            }
+            if !busy && link(ui, "Not Now").clicked() {
+                self.plus_declined = true;
+                for (n, s) in &want {
+                    let _ = crate::rdp::open(n, *s);
+                }
+                answered = true;
+            }
+        });
+        if answered {
+            self.ask_plus = None;
+        }
     }
 
     /// Windows undid Multiple RDPs (an update put its own file back): say so on
@@ -734,8 +790,8 @@ impl App {
             },
             _ => {}
         }
-        if let Some(n) = open && let Err(m) = crate::rdp::open(&n, e.config.rdp_size(&n)) {
-            e.note = m;
+        if let Some(n) = open {
+            self.open_alts(e, vec![n]);
         }
     }
 
@@ -1614,14 +1670,11 @@ impl App {
             crate::preview::focus(h);
         }
         if open_all {
-            for name in r.accounts.iter().filter(|a| !self.wins.iter().any(|w| w.kind == Kind::Rdp((*a).clone()))) {
-                if let Err(m) = crate::rdp::open(name, e.config.rdp_size(name)) {
-                    e.note = m;
-                }
-            }
+            let closed = r.accounts.iter().filter(|a| !self.wins.iter().any(|w| w.kind == Kind::Rdp((*a).clone()))).cloned().collect();
+            self.open_alts(e, closed);
         }
-        if let Some(name) = open && let Err(m) = crate::rdp::open(&name, e.config.rdp_size(&name)) {
-            e.note = m;
+        if let Some(name) = open {
+            self.open_alts(e, vec![name]);
         }
     }
 }

@@ -49,6 +49,8 @@ pub struct Rdp {
     /// the port Remote Desktop listens on, and whether it is listening right now
     pub port: String,
     pub listening: bool,
+    /// RDP Plus is on this PC (`rdp_plus`); without it Potato asks before opening an alt the old way
+    pub plus: bool,
     /// the lag and picture settings below, as Windows has them now
     pub tcp_only: bool,
     pub fps60: bool,
@@ -224,7 +226,8 @@ pub fn look() -> Rdp {
         && std::fs::read(original()).ok().and_then(|o| patched(&o)).is_some_and(|p| Some(p) == dll));
     Rdp { patch, accounts, can_undo, windows: tag("WINDOWS="), service: tag("SERVICE="), port: tag("PORT="),
           listening: tag("LISTENING=").eq_ignore_ascii_case("true"), tcp_only: tag("TCPONLY=") == "True", fps60: tag("FPS60=") == "True",
-          hide_alts: tag("HIDEALTS=") == "True", quality: tag("QUALITY=").parse().ok(), compression: tag("COMPRESSION=").parse().ok(), ..Rdp::default() }
+          hide_alts: tag("HIDEALTS=") == "True", quality: tag("QUALITY=").parse().ok(), compression: tag("COMPRESSION=").parse().ok(),
+          plus: rdp_plus().is_some(), ..Rdp::default() }
 }
 
 /// Restart Remote Desktop so it loads its DLL again: open RDPs drop for a moment and reconnect, Roblox in them
@@ -495,16 +498,50 @@ pub fn write_file(name: &str, size: (u32, u32)) -> Result<PathBuf, String> {
     Ok(file)
 }
 
-/// RDP Plus (rdp.exe): Potato's copy, else the download in Downloads or on the Desktop (copied into Potato's folder
-/// when this login may write there, so it keeps working if the download is moved).
+/// RDP Plus 7.0.1 (donkz.nl, freeware; its own site is down), the copy the user sent, kept on Potato's GitHub.
+const RDP_PLUS_URL: &str = "https://github.com/birchir/Potato/releases/download/rdp-plus-7.0.1/rdp.exe";
+const RDP_PLUS_SHA256: &str = "ba4f0f99a57739a9bc7612c95496305fda3afbfea012c9478a66299f69c650df";
+
+/// Download RDP Plus into Potato's folder, where `rdp_plus` looks first; only after the user said yes.
+pub fn download_rdp_plus() -> Result<(), String> {
+    let exe = crate::engine::fetch(RDP_PLUS_URL, 120).ok_or("Couldn't Download RDP Plus. Check Your Internet")?;
+    if sha256_hex(&exe) != RDP_PLUS_SHA256 {
+        return Err("RDP Plus Didn't Download Right. Try Again".into());
+    }
+    std::fs::create_dir_all(store()).and_then(|_| std::fs::write(store().join("rdp.exe"), exe)).map_err(|_| "Couldn't Save RDP Plus".into())
+}
+
+/// RDP Plus: Potato's copy, else the user's download wherever it is (copied into Potato's folder when this login may
+/// write there, so it keeps working if the download is moved). Only rdp.exe loose in Downloads or on the Desktop
+/// used to count, and Open quietly fell back to Windows' Remote Desktop for anyone whose copy was renamed
+/// ("rdp (1).exe"), still in its unzipped folder or on a OneDrive desktop. Found by its file details instead.
 pub fn rdp_plus() -> Option<PathBuf> {
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant};
+    static LAST_MISS: Mutex<Option<Instant>> = Mutex::new(None);
+    const FIND: &str = r#"
+$sh = (New-Object -ComObject Shell.Application)
+$dirs = @([Environment]::GetFolderPath('Desktop'), $sh.NameSpace('shell:Downloads').Self.Path, [Environment]::GetFolderPath('MyDocuments'),
+          "$env:USERPROFILE\Downloads", "$env:USERPROFILE\OneDrive", [Environment]::GetFolderPath('CommonDesktopDirectory'),
+          $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+foreach ($d in $dirs) {
+    $hit = Get-ChildItem $d -Filter *.exe -Recurse -Depth 4 -File -ErrorAction SilentlyContinue |
+        Where-Object { $_.VersionInfo.ProductName -eq 'Remote Desktop Plus' } | Select-Object -First 1
+    if ($hit) { $hit.FullName; break }
+}
+"#;
     let mine = store().join("rdp.exe");
     if mine.is_file() {
         return Some(mine);
     }
-    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
-    let found = [home.join("Downloads"), home.join("Desktop"), home.join("OneDrive").join("Desktop")]
-        .into_iter().map(|d| d.join("rdp.exe")).find(|p| p.is_file())?;
+    // a search can take a few seconds: Open All on a PC without RDP Plus searches once, not once per alt
+    let mut miss = LAST_MISS.lock().unwrap_or_else(|e| e.into_inner());
+    if miss.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
+        return None;
+    }
+    let found = system::powershell(FIND, &[]).ok().map(|o| PathBuf::from(o.trim())).filter(|p| p.is_file());
+    *miss = found.is_none().then(Instant::now);
+    let found = found?;
     Some(if std::fs::copy(&found, &mine).is_ok() { mine } else { found })
 }
 
@@ -542,8 +579,7 @@ pub fn rdp_plus_args(name: &str, (w, h): (u32, u32)) -> String {
     format!(r#"/v:{} /i:{name} /title:"{name}" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:{w} /h:{h}"#, address(name))
 }
 
-/// A desktop shortcut that opens the account. With RDP Plus (rdp.exe in Downloads or on the Desktop, copied once into
-/// Potato's folder so the shortcut keeps working if the download is moved) it runs that with the user's string;
+/// A desktop shortcut that opens the account. With RDP Plus (`rdp_plus`) it runs that with the user's string;
 /// without it, Windows' Remote Desktop with the .rdp file. Either works without Potato running.
 pub fn desktop_shortcut(name: &str, size: (u32, u32)) -> Result<bool, String> {
     shortcut(name, size, false)
@@ -555,11 +591,7 @@ fn shortcut(name: &str, size: (u32, u32), only_fix: bool) -> Result<bool, String
     let file = write_file(name, size)?;
     const MAKE: &str = r#"
 $ErrorActionPreference = 'Stop'
-$exe = Join-Path $env:POTATO_DIR 'rdp.exe'
-if (-not (Test-Path $exe)) {
-    $found = @("$env:USERPROFILE\Downloads\rdp.exe", ([Environment]::GetFolderPath('Desktop') + '\rdp.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
-    if ($found) { Copy-Item $found $exe }
-}
+$exe = $env:POTATO_EXE   # rdp_plus(), empty without RDP Plus
 $desk = [Environment]::GetFolderPath('Desktop')
 $found = @(Find-AltShortcuts | Sort-Object { $_.DirectoryName -eq $desk })   # one the user put in a folder wins
 if (-not $found -and $env:POTATO_ONLY_FIX) { return }
@@ -568,7 +600,7 @@ $dir = if ($found) { $found[0].DirectoryName } else { $desk }
 $lnk = Join-Path $dir ($env:POTATO_NAME + '.lnk')
 if ($found -and $found[0].FullName -ne $lnk) { Move-Item $found[0].FullName $lnk -Force }
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
-if (Test-Path $exe) {
+if ($exe) {
     $s.TargetPath = $exe
     $s.Arguments = $env:POTATO_ARGS
     $s.WorkingDirectory = $env:POTATO_DIR
@@ -586,7 +618,7 @@ $s.Save()
     let dir = store();
     system::powershell(&format!("{FIND_SHORTCUTS}{MAKE}"), &[("POTATO_NAME", name), ("POTATO_RDP", &file.to_string_lossy()),
                                ("POTATO_DIR", &dir.to_string_lossy()), ("POTATO_ARGS", &rdp_plus_args(name, size)),
-                               ("POTATO_ADDR", &address(name)), ("POTATO_ONLY_FIX", if only_fix { "1" } else { "" })])
+                               ("POTATO_ADDR", &address(name)), ("POTATO_EXE", &rdp_plus().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()), ("POTATO_ONLY_FIX", if only_fix { "1" } else { "" })])
         .map(|out| out.contains("plus")).map_err(|_| "Couldn't Make The Shortcut".into())
 }
 
