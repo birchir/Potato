@@ -852,6 +852,7 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
                 "setting" => "Changed. Reconnect Your RDPs To Use It",
                 "expire" => "Every Account Now Never Expires",
                 "repair" => "Repaired The RDP Service",
+                "plus" => "RDP Plus Is Ready",
                 _ => "Done",
             }.to_string()).or(r.msg.take()),
         };
