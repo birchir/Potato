@@ -379,8 +379,30 @@ Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyT
 "#;
     let name = name.trim();
     system::powershell(ADD, &[("POTATO_USER", name), ("POTATO_PASS", password)])?;
-    if system::save_rdp_login(&address(name), name, password) { Ok(()) } else { Err("Added The Alt, But Couldn't Save Its Password".into()) }
+    if !system::save_rdp_login(&address(name), name, password) {
+        return Err("Added The Alt, But Couldn't Save Its Password".into());
+    }
+    system::powershell(RDP_PLUS_PROFILE, &[("POTATO_USER", name), ("POTATO_PASS", password)])
+        .map_err(|_| "Added The Alt, But Couldn't Add It To RDP Plus")?;
+    // every new alt gets its RDP Plus shortcut on the desktop right away (new alts start at 1366x768)
+    desktop_shortcut(name, (1366, 768)).map(|_| ()).map_err(|_| "Added The Alt, But Couldn't Put Its Shortcut On The Desktop".into())
 }
+
+/// The alt's account in RDP Plus (Manage Profiles), which the shortcut's `/i:<name>` signs in with. RDP Plus keeps its
+/// secure profiles under the PC's own ID (the user ID minus its last number), the password encrypted for this Windows
+/// user (DPAPI, UTF-16, no extra key). Found on the VM with RDP Plus 7.0.1, 2026-12-18.
+const RDP_PLUS_PROFILE: &str = r#"
+$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Security
+$root = 'HKCU:\Software\Remote Desktop Plus\' + [Security.Principal.WindowsIdentity]::GetCurrent().User.AccountDomainSid.Value
+if (-not (Test-Path $root)) { New-Item $root -Force | Out-Null; Set-ItemProperty $root ComputerName $env:COMPUTERNAME; Set-ItemProperty $root Version '7.0.1' }
+$k = "$root\Profiles\$env:POTATO_USER"
+if ($env:POTATO_ONLY_NEW -and (Test-Path $k)) { return }   # Open: an account already there is kept as it is
+New-Item $k -Force | Out-Null
+Set-ItemProperty $k User $env:POTATO_USER
+$pw = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::Unicode.GetBytes($env:POTATO_PASS), $null, 'CurrentUser')
+Set-ItemProperty $k Password $pw -Type Binary
+"#;
 
 /// Remove an alt: signed out, its Windows account and its files (C:\Users\<name>, Roblox in it too) deleted, or just
 /// taken out of Remote Desktop Users if it isn't a local account; then its saved login, .rdp file and desktop shortcut.
@@ -401,7 +423,9 @@ if ($u) {
     Get-LocalGroupMember -SID S-1-5-32-555 | Where-Object { $_.Name.Split('\')[-1] -eq $n } | ForEach-Object { Remove-LocalGroupMember -SID S-1-5-32-555 -Member $_ }
 }
 cmdkey "/delete:TERMSRV/$env:POTATO_ADDR" | Out-Null
-Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) "$n (Remote Desktop).lnk") -Force -ErrorAction SilentlyContinue
+$sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.AccountDomainSid.Value
+Remove-Item "HKCU:\Software\Remote Desktop Plus\$sid\Profiles\$n" -Recurse -Force -ErrorAction SilentlyContinue
+foreach ($l in "$n.lnk", "$n (Remote Desktop).lnk") { Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) $l) -Force -ErrorAction SilentlyContinue }
 Remove-Item $env:POTATO_RDP -Force -ErrorAction SilentlyContinue
 "#;
     let rdp = store().join("rdp").join(format!("{name}.rdp"));
@@ -411,10 +435,9 @@ Remove-Item $env:POTATO_RDP -Force -ErrorAction SilentlyContinue
 
 /// The account's Remote Desktop settings, as the user's RDP Plus shortcuts set them up
 /// (`/title:"Alt2" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:1366 /h:768`), written as an .rdp file because
-/// Windows' own Remote Desktop only takes those as file settings. `wide` is the guide's 1800x768 for boosting and
-/// Honeyday (movespeed correction breaks in narrower windows).
-pub fn rdp_file(name: &str, wide: bool) -> String {
-    let (w, h) = if wide { (1800, 768) } else { (1366, 768) };
+/// Windows' own Remote Desktop only takes those as file settings. `size` is 1366x768, the guide's 1800x768 for boosting
+/// and Honeyday (movespeed correction breaks in narrower windows), or 1920x1080.
+pub fn rdp_file(name: &str, (w, h): (u32, u32)) -> String {
     [
         format!("full address:s:{}", address(name)),
         format!("username:s:{name}"),
@@ -444,11 +467,11 @@ pub fn rdp_file(name: &str, wide: bool) -> String {
 }
 
 /// Where an account's .rdp file lives (Potato's folder), written fresh with its current settings.
-pub fn write_file(name: &str, wide: bool) -> Result<PathBuf, String> {
+pub fn write_file(name: &str, size: (u32, u32)) -> Result<PathBuf, String> {
     let dir = store().join("rdp");
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let file = dir.join(format!("{name}.rdp"));
-    let text = rdp_file(name, wide);
+    let text = rdp_file(name, size);
     if std::fs::read_to_string(&file).ok().as_deref() != Some(&text) {   // the helper isn't an admin and can't write it, only open it
         std::fs::write(&file, text).map_err(|e| e.to_string())?;
     }
@@ -456,24 +479,61 @@ pub fn write_file(name: &str, wide: bool) -> Result<PathBuf, String> {
     Ok(file)
 }
 
-/// Open the account's Remote Desktop window.
-pub fn open(name: &str, wide: bool) -> Result<(), String> {
-    let file = write_file(name, wide)?;
-    std::process::Command::new("mstsc").arg(&file).spawn().map(|_| ()).map_err(|_| "Couldn't Open Remote Desktop".into())
+/// RDP Plus (rdp.exe): Potato's copy, else the download in Downloads or on the Desktop (copied into Potato's folder
+/// when this login may write there, so it keeps working if the download is moved).
+pub fn rdp_plus() -> Option<PathBuf> {
+    let mine = store().join("rdp.exe");
+    if mine.is_file() {
+        return Some(mine);
+    }
+    let home = PathBuf::from(std::env::var_os("USERPROFILE")?);
+    let found = [home.join("Downloads"), home.join("Desktop"), home.join("OneDrive").join("Desktop")]
+        .into_iter().map(|d| d.join("rdp.exe")).find(|p| p.is_file())?;
+    Some(if std::fs::copy(&found, &mine).is_ok() { mine } else { found })
+}
+
+/// Open the account's Remote Desktop window: through RDP Plus with the user's string when it's here, else Windows'
+/// Remote Desktop with the .rdp file.
+pub fn open(name: &str, size: (u32, u32)) -> Result<(), String> {
+    let file = write_file(name, size)?;
+    // RDP Plus always asks for admin: the sign-in helper isn't one, so it falls back to Windows' Remote Desktop
+    let started = match rdp_plus().filter(|_| system::is_admin()) {
+        Some(exe) => {
+            catch_up_rdp_plus(name, size);
+            let mut cmd = std::process::Command::new(exe);
+            // raw: the string carries its own quotes (/title:"Alt1"), which Rust's own quoting would escape
+            #[cfg(windows)]
+            std::os::windows::process::CommandExt::raw_arg(&mut cmd, rdp_plus_args(name, size));
+            cmd.spawn()
+        }
+        None => std::process::Command::new("mstsc").arg(&file).spawn(),
+    };
+    started.map(|_| ()).map_err(|_| "Couldn't Open Remote Desktop".into())
+}
+
+/// Alts made before 1.5.1 have Windows' saved login but no RDP Plus account and an old "<name> (Remote Desktop)"
+/// shortcut: copy the saved login into RDP Plus (so `/i:<name>` signs in) and swap the shortcut for the new one.
+fn catch_up_rdp_plus(name: &str, size: (u32, u32)) {
+    if let Some((user, pass)) = system::read_rdp_login(&address(name)) {
+        let _ = system::powershell(RDP_PLUS_PROFILE, &[("POTATO_USER", &user), ("POTATO_PASS", &pass), ("POTATO_ONLY_NEW", "1")]);
+    }
+    let old = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Desktop").join(format!("{name} (Remote Desktop).lnk")));
+    if old.is_some_and(|p| p.exists()) {
+        let _ = desktop_shortcut(name, size);
+    }
 }
 
 /// RDP Plus's command line for the account, the user's own shortcut string with the account's address, name and
 /// size (it signs in with the login Make Account saved for that address).
-pub fn rdp_plus_args(name: &str, wide: bool) -> String {
-    let w = if wide { 1800 } else { 1366 };
-    format!(r#"/v:{} /i:{name} /title:"{name}" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:{w} /h:768"#, address(name))
+pub fn rdp_plus_args(name: &str, (w, h): (u32, u32)) -> String {
+    format!(r#"/v:{} /i:{name} /title:"{name}" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:{w} /h:{h}"#, address(name))
 }
 
 /// A desktop shortcut that opens the account. With RDP Plus (rdp.exe in Downloads or on the Desktop, copied once into
 /// Potato's folder so the shortcut keeps working if the download is moved) it runs that with the user's string;
 /// without it, Windows' Remote Desktop with the .rdp file. Either works without Potato running.
-pub fn desktop_shortcut(name: &str, wide: bool) -> Result<bool, String> {
-    let file = write_file(name, wide)?;
+pub fn desktop_shortcut(name: &str, size: (u32, u32)) -> Result<bool, String> {
+    let file = write_file(name, size)?;
     const MAKE: &str = r#"
 $ErrorActionPreference = 'Stop'
 $exe = Join-Path $env:POTATO_DIR 'rdp.exe'
@@ -481,7 +541,9 @@ if (-not (Test-Path $exe)) {
     $found = @("$env:USERPROFILE\Downloads\rdp.exe", ([Environment]::GetFolderPath('Desktop') + '\rdp.exe')) | Where-Object { Test-Path $_ } | Select-Object -First 1
     if ($found) { Copy-Item $found $exe }
 }
-$lnk = Join-Path ([Environment]::GetFolderPath('Desktop')) ($env:POTATO_NAME + ' (Remote Desktop).lnk')
+$desk = [Environment]::GetFolderPath('Desktop')
+Remove-Item (Join-Path $desk ($env:POTATO_NAME + ' (Remote Desktop).lnk')) -Force -ErrorAction SilentlyContinue   # the old name, before 1.5.1
+$lnk = Join-Path $desk ($env:POTATO_NAME + '.lnk')
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 if (Test-Path $exe) {
     $s.TargetPath = $exe
@@ -500,7 +562,7 @@ $s.Save()
 "#;
     let dir = store();
     system::powershell(MAKE, &[("POTATO_NAME", name), ("POTATO_RDP", &file.to_string_lossy()),
-                               ("POTATO_DIR", &dir.to_string_lossy()), ("POTATO_ARGS", &rdp_plus_args(name, wide))])
+                               ("POTATO_DIR", &dir.to_string_lossy()), ("POTATO_ARGS", &rdp_plus_args(name, size))])
         .map(|out| out.contains("plus")).map_err(|_| "Couldn't Make The Shortcut".into())
 }
 
@@ -585,7 +647,7 @@ pub fn open_startup(me: &str) {
     }
     for name in &config.rdp_startup {
         std::thread::sleep(std::time::Duration::from_secs(5));
-        let _ = open(name, config.rdp_wide.contains(name));
+        let _ = open(name, config.rdp_size(name));
     }
 }
 
@@ -630,20 +692,22 @@ mod tests {
     #[test]
     fn rdp_plus_args_match_the_users_shortcut() {
         let a = address("Alt1");
-        assert_eq!(rdp_plus_args("Alt1", false),
+        assert_eq!(rdp_plus_args("Alt1", (1366, 768)),
                    format!(r#"/v:{a} /i:Alt1 /title:"Alt1" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:1366 /h:768"#));
-        assert!(rdp_plus_args("Alt1", true).contains("/w:1800 /h:768"));
+        assert!(rdp_plus_args("Alt1", (1800, 768)).contains("/w:1800 /h:768"));
+        assert!(rdp_plus_args("Alt1", (1920, 1080)).contains("/w:1920 /h:1080"));
     }
 
     #[test]
     fn rdp_file_has_every_fast_setting() {
-        let f = rdp_file("Alt1", false);
+        let f = rdp_file("Alt1", (1366, 768));
         for line in ["username:s:Alt1", "desktopwidth:i:1366", "desktopheight:i:768", "audiomode:i:2", "redirectdrives:i:0",
                      "disable wallpaper:i:1", "keyboardhook:i:0", "disable themes:i:1", "connection type:i:6", "networkautodetect:i:0",
                      &format!("full address:s:{}", address("Alt1"))] {
             assert!(f.split("\r\n").any(|l| l == line), "{line}");
         }
-        assert!(rdp_file("Alt1", true).contains("desktopwidth:i:1800\r\n"));
+        assert!(rdp_file("Alt1", (1800, 768)).contains("desktopwidth:i:1800\r\n"));
+        assert!(rdp_file("Alt1", (1920, 1080)).contains("desktopheight:i:1080\r\n"));
     }
 
     #[test]

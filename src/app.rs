@@ -734,7 +734,7 @@ impl App {
             },
             _ => {}
         }
-        if let Some(n) = open && let Err(m) = crate::rdp::open(&n, e.config.rdp_wide.contains(&n)) {
+        if let Some(n) = open && let Err(m) = crate::rdp::open(&n, e.config.rdp_size(&n)) {
             e.note = m;
         }
     }
@@ -1348,6 +1348,9 @@ impl App {
             });
             row(ui, Icon::Exit, "Quit Potato", "Closing the window keeps Potato running in the tray", |ui, id| {
                 if action(ui, "Quit", false).labelled_by(id).clicked() {
+                    #[cfg(windows)]
+                    crate::tray::quit();
+                    #[cfg(not(windows))]
                     std::process::exit(0);
                 }
             });
@@ -1415,7 +1418,7 @@ impl App {
             }
             // a table: the alt, its size, whether it opens by itself, and its buttons
             let full = ui.available_width();
-            let (size_w, start_w, end_w) = (236.0, 130.0, 160.0);
+            let (size_w, start_w, end_w) = (336.0, 130.0, 160.0);
             let name_w = full - size_w - start_w - end_w;
             let (head, _) = ui.allocate_exact_size(vec2(full, 38.0), Sense::hover());
             ui.painter().rect_filled(head, 14.0, CARD);
@@ -1435,9 +1438,9 @@ impl App {
                 line_at(&p, egui::pos2(rect.left() + 66.0, mid + 11.0), &format!("{} at {}", if win.is_some() { "Open" } else { "Closed" }, crate::rdp::address(name)), egui::FontId::proportional(12.5), FAINT, name_w - 76.0);
                 let spot = |x: f32, w: f32| egui::Rect::from_min_size(egui::pos2(rect.left() + x, rect.top()), vec2(w, rect.height()));
                 let left = egui::Layout::left_to_right(egui::Align::Center);
-                let mut wd = e.config.rdp_wide.contains(name);
+                let mut wd = e.config.rdp_size(name);
                 let cell = &mut ui.new_child(egui::UiBuilder::new().id_salt(("size", name)).max_rect(spot(name_w, size_w)).layout(left));
-                if segmented(cell, egui::Id::unique(("rdp-size", name)), &mut wd, &[(false, "1366x768"), (true, "1800x768")]) {
+                if segmented(cell, egui::Id::unique(("rdp-size", name)), &mut wd, &[((1366, 768), "1366x768"), ((1800, 768), "1800x768"), ((1920, 1080), "1920x1080")]) {
                     wide = Some((name.clone(), wd));
                 }
                 let mut on = e.config.rdp_startup.contains(name);
@@ -1571,11 +1574,8 @@ impl App {
             engine::refresh_rdp(e.rdp.clone(), Some("add"), move || crate::rdp::add_account(&name, &pass));
         }
         if let Some((name, w)) = wide {
-            e.config.rdp_wide.retain(|n| *n != name);
-            if w {
-                e.config.rdp_wide.push(name.clone());
-            }
-            let _ = crate::rdp::write_file(&name, w);   // a desktop shortcut opens the file: keep it in step
+            e.config.set_rdp_size(&name, w);
+            let _ = crate::rdp::desktop_shortcut(&name, w);   // writes the .rdp file too: the shortcut opens at the new size   // a desktop shortcut opens the file: keep it in step
         }
         if let Some(name) = tidy {
             e.note = match crate::rdp::request_tidy(&name) {
@@ -1584,7 +1584,7 @@ impl App {
             };
         }
         if let Some(name) = shortcut {
-            e.note = match crate::rdp::desktop_shortcut(&name, e.config.rdp_wide.contains(&name)) {
+            e.note = match crate::rdp::desktop_shortcut(&name, e.config.rdp_size(&name)) {
                 Ok(true) => format!("Put {name} On Your Desktop (RDP Plus)"),
                 Ok(false) => format!("Put {name} On Your Desktop (No rdp.exe In Downloads, So It Uses Windows' Remote Desktop)"),
                 Err(m) => m,
@@ -1604,7 +1604,7 @@ impl App {
             if armed.as_deref() == Some(name.as_str()) {
                 self.confirm_remove = None;
                 e.config.rdp_startup.retain(|n| *n != name);
-                e.config.rdp_wide.retain(|n| *n != name);
+                e.config.set_rdp_size(&name, (1366, 768));
                 engine::refresh_rdp(e.rdp.clone(), Some("remove"), move || crate::rdp::remove_account(&name));
             } else {
                 self.confirm_remove = Some((name, Instant::now()));
@@ -1615,12 +1615,12 @@ impl App {
         }
         if open_all {
             for name in r.accounts.iter().filter(|a| !self.wins.iter().any(|w| w.kind == Kind::Rdp((*a).clone()))) {
-                if let Err(m) = crate::rdp::open(name, e.config.rdp_wide.contains(name)) {
+                if let Err(m) = crate::rdp::open(name, e.config.rdp_size(name)) {
                     e.note = m;
                 }
             }
         }
-        if let Some(name) = open && let Err(m) = crate::rdp::open(&name, e.config.rdp_wide.contains(&name)) {
+        if let Some(name) = open && let Err(m) = crate::rdp::open(&name, e.config.rdp_size(&name)) {
             e.note = m;
         }
     }

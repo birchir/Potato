@@ -152,6 +152,8 @@ pub struct Config {
     pub rdp_startup_user: String,
     /// Remote Desktop accounts that open at 1800x768 (the guide's size for boosting and Honeyday) instead of 1366x768
     pub rdp_wide: Vec<String>,
+    /// Remote Desktop accounts that open at 1920x1080 (full HD)
+    pub rdp_full: Vec<String>,
     /// turn the PC off at this time each day, "HH:MM" (empty = never)
     pub shutdown_at: String,
     /// a Windows notification each time a trim or clean frees RAM
@@ -178,7 +180,7 @@ impl Discord {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(),
+            accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(), rdp_full: Vec::new(),
             shutdown_at: String::new(), notify: true, discord: Discord { webhook: String::new(), screenshots: true },
         }
     }
@@ -190,6 +192,23 @@ pub fn roblox_key(id: u64) -> String {
 }
 
 impl Config {
+    /// The window size an alt's Remote Desktop opens at: 1366x768 unless picked otherwise.
+    pub fn rdp_size(&self, name: &str) -> (u32, u32) {
+        let has = |l: &Vec<String>| l.iter().any(|n| n == name);
+        if has(&self.rdp_full) { (1920, 1080) } else if has(&self.rdp_wide) { (1800, 768) } else { (1366, 768) }
+    }
+
+    /// Pick an alt's size: it's in at most one of the lists.
+    pub fn set_rdp_size(&mut self, name: &str, size: (u32, u32)) {
+        self.rdp_wide.retain(|n| n != name);
+        self.rdp_full.retain(|n| n != name);
+        match size {
+            (1920, _) => self.rdp_full.push(name.into()),
+            (1800, _) => self.rdp_wide.push(name.into()),
+            _ => {}
+        }
+    }
+
     pub fn account(&self, sid: &str) -> Account {
         self.accounts.get(sid).cloned().unwrap_or_default()
     }
@@ -206,7 +225,7 @@ impl Config {
         }))).collect();
         serde_json::to_string_pretty(&json!({
             "accounts": accounts, "coresPerClient": self.cores_per_client, "helperCores": self.helper_cores, "trimMinutes": self.trim_minutes, "cleanAbove": self.clean_above,
-            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "shutdownAt": self.shutdown_at, "notify": self.notify,
+            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "rdpFull": self.rdp_full, "shutdownAt": self.shutdown_at, "notify": self.notify,
             "discord": { "webhook": self.discord.webhook, "screenshots": self.discord.screenshots },
         }))
         .unwrap()
@@ -253,6 +272,7 @@ impl Config {
             rdp_startup: names(&v["rdpStartup"]),
             rdp_startup_user: v["rdpStartupUser"].as_str().unwrap_or_default().to_string(),
             rdp_wide: names(&v["rdpWide"]),
+            rdp_full: names(&v["rdpFull"]),
             shutdown_at: v["shutdownAt"].as_str().and_then(parse_time).map(format_time).unwrap_or_default(),
             notify: v["notify"].as_bool().unwrap_or(d.notify),
             discord: Discord {
@@ -362,7 +382,7 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let mut c = Config { cores_per_client: 2, helper_cores: 3, trim_minutes: 0, clean_above: 85, restart_hours: 6, upload_kbps: 512, rdp_cpu_limit: 80, rdp_patched: true, block_updates: true, rdp_startup: vec!["Alt1".into()], rdp_startup_user: "S-1-5-21-9".into(), rdp_wide: vec!["Alt2".into()],
+        let mut c = Config { cores_per_client: 2, helper_cores: 3, trim_minutes: 0, clean_above: 85, restart_hours: 6, upload_kbps: 512, rdp_cpu_limit: 80, rdp_patched: true, block_updates: true, rdp_startup: vec!["Alt1".into()], rdp_startup_user: "S-1-5-21-9".into(), rdp_wide: vec!["Alt2".into()], rdp_full: vec!["Alt3".into()],
                                 shutdown_at: "06:30".into(), notify: false, ..Config::default() };
         c.discord = Discord { webhook: "https://discord.com/api/webhooks/123/abc-DEF_9".into(), screenshots: false };
         c.account_mut("S-1-5-21-4").mute = true;
@@ -376,6 +396,11 @@ mod tests {
         c.account_mut("S-1-5-21-2").max_clients = 1;
         c.account_mut("S-1-5-21-3").on = false;
         assert_eq!(Config::from_json(&c.to_json()), c);
+        assert_eq!((c.rdp_size("Alt1"), c.rdp_size("Alt2"), c.rdp_size("Alt3")), ((1366, 768), (1800, 768), (1920, 1080)));
+        c.set_rdp_size("Alt2", (1920, 1080));
+        assert_eq!((c.rdp_wide.len(), c.rdp_size("Alt2")), (0, (1920, 1080)));
+        c.set_rdp_size("Alt2", (1366, 768));
+        assert_eq!(c.rdp_size("Alt2"), (1366, 768));
     }
 
     #[test]

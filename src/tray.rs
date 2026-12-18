@@ -1,6 +1,7 @@
 //! The tray icon next to the clock. Closing the window only hides it; Potato keeps working (engine.rs) until
 //! Quit Potato in the tray menu.
 
+use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -12,6 +13,40 @@ use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, SetForegroundWin
 
 use crate::engine::Engine;
 
+/// The hidden window that owns Potato's tray icon, so any thread can take the icon away before Potato exits.
+static ICON_OWNER: AtomicIsize = AtomicIsize::new(0);
+// tray-icon's own "show or hide the icon" message to its window (WM_USER_SHOW_TRAYICON in tray-icon 0.26). Hiding
+// alone isn't enough: a dead program's hidden icon can come back under the ^ arrow (VM test).
+const HIDE_ICON: u32 = 6005;
+
+/// Take Potato's icon off the tray. Windows keeps a dead program's icon (under the ^ arrow) until the mouse passes
+/// over it, and the user found six dead potatoes there: every quit was a hard exit, which skips the crate's own
+/// removal. It has to happen while the owner window is alive: Windows refuses to delete a dead window's icon.
+fn delete_icon(owner: isize) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::Shell::{NIF_ICON, NIM_DELETE, NOTIFYICONDATAW, Shell_NotifyIconW};
+    use windows::Win32::UI::WindowsAndMessaging::{SMTO_ABORTIFHUNG, SendMessageTimeoutW};
+    if owner == 0 {
+        return;
+    }
+    unsafe {
+        let _ = SendMessageTimeoutW(HWND(owner as *mut _), HIDE_ICON, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 2000, None);
+        // the crate doesn't say which number its icon has: try the first 64 on Potato's own window, which owns no other icon
+        for id in 1..=64 {
+            let nid = NOTIFYICONDATAW { cbSize: size_of::<NOTIFYICONDATAW>() as u32, uFlags: NIF_ICON, hWnd: HWND(owner as *mut _), uID: id, ..Default::default() };
+            if Shell_NotifyIconW(NIM_DELETE, &nid).as_bool() {
+                break;
+            }
+        }
+    }
+}
+
+/// Quit Potato with its tray icon taken away first. Settings are saved the moment they change.
+pub fn quit() -> ! {
+    delete_icon(ICON_OWNER.load(Ordering::Relaxed));
+    std::process::exit(0)
+}
+
 /// Keep the returned icon alive for as long as Potato runs; dropping it removes it from the tray.
 pub fn create(hwnd: isize, ctx: egui::Context, engine: Arc<Mutex<Engine>>) -> Option<TrayIcon> {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).ok()?;
@@ -20,6 +55,13 @@ pub fn create(hwnd: isize, ctx: egui::Context, engine: Arc<Mutex<Engine>>) -> Op
     menu.append_items(&[&open, &trim, &quit]).ok()?;
     let tray = TrayIconBuilder::new().with_tooltip("Potato").with_menu(Box::new(menu)).with_menu_on_left_click(false)
         .with_icon(Icon::from_rgba(icon.rgba, icon.width, icon.height).ok()?).build().ok()?;
+    let owner = tray.window_handle() as isize;
+    ICON_OWNER.store(owner, Ordering::Relaxed);
+    let before = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |p| {   // a crash takes the icon with it too
+        delete_icon(ICON_OWNER.load(Ordering::Relaxed));
+        before(p);
+    }));
     let (open, trim, quit) = (open.id().clone(), trim.id().clone(), quit.id().clone());
     std::thread::spawn(move || loop {
         while let Ok(e) = MenuEvent::receiver().try_recv() {
@@ -28,7 +70,7 @@ pub fn create(hwnd: isize, ctx: egui::Context, engine: Arc<Mutex<Engine>>) -> Op
             } else if e.id == trim {
                 engine.lock().unwrap().trim_all(true);
             } else if e.id == quit {
-                std::process::exit(0);   // settings are saved the moment they change
+                self::quit();
             }
         }
         while let Ok(e) = TrayIconEvent::receiver().try_recv() {
