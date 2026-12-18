@@ -25,5 +25,8 @@ fn main() -> eframe::Result {
         system::relaunch_as_admin();
         return Ok(());
     }
+    if system::already_running() {
+        return Ok(());   // it showed the Potato that's already open
+    }
     app::run()
 }

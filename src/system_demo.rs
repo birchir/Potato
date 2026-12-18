@@ -47,6 +47,10 @@ fn ram(mb: u64) -> u64 {
 }
 const ACCOUNTS: [(&str, u32, u64); 5] = [("Jay", 1, 0), ("Roblox", 10, 1450), ("Main", 7, 1020), ("Alt1", 8, 797), ("Alt2", 9, 713)];
 
+pub fn already_running() -> bool {
+    false
+}
+
 pub fn is_admin() -> bool {
     true
 }

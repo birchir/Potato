@@ -62,6 +62,69 @@ pub fn is_admin() -> bool {
 }
 
 /// Start Potato again with admin rights (Windows asks first) and let this copy close.
+/// One Potato per login: the user found a pile of Potatoes under the tray's ^ arrow, each a running copy. A copy that
+/// starts while another runs shows that one's window and quits. It waits a few seconds first, because an update
+/// starts the new copy just before the old one closes.
+pub fn already_running() -> bool {
+    use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError};
+    use windows::Win32::System::Threading::CreateMutexW;
+    for _ in 0..20 {
+        if let Ok(h) = unsafe { CreateMutexW(None, false, w!("Local\\PotatoApp")) } {
+            if unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+                return false;   // ours now; the handle stays open until Potato exits
+            }
+            let _ = unsafe { CloseHandle(h) };
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    show_other_potato();
+    true
+}
+
+/// Bring the running Potato's window up (it may be closed to the tray): a top-level window titled "Potato" from
+/// another potato*.exe process, so a folder named Potato in File Explorer doesn't count.
+fn show_other_potato() {
+    use windows::Win32::Foundation::{HWND, LPARAM};
+    use windows::core::BOOL;
+    use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow};
+    unsafe extern "system" fn add(h: HWND, out: LPARAM) -> BOOL {
+        unsafe { (*(out.0 as *mut Vec<isize>)).push(h.0 as isize) };
+        BOOL(1)
+    }
+    let mut all: Vec<isize> = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(add), LPARAM(&mut all as *mut _ as isize));
+    }
+    let me = std::process::id();
+    for h in all {
+        let hwnd = HWND(h as *mut _);
+        let mut buf = [0u16; 16];
+        let n = unsafe { GetWindowTextW(hwnd, &mut buf) } as usize;
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        if String::from_utf16_lossy(&buf[..n]) != "Potato" || pid == me || !image_name(pid).is_some_and(|n| n.starts_with("potato")) {
+            continue;
+        }
+        unsafe {
+            let _ = ShowWindow(hwnd, if IsIconic(hwnd).as_bool() { SW_RESTORE } else { SW_SHOW });
+            let _ = SetForegroundWindow(hwnd);
+        }
+        return;
+    }
+}
+
+/// A process's exe file name, lowercase.
+fn image_name(pid: u32) -> Option<String> {
+    use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
+    let h = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) }.ok()?;
+    let mut buf = [0u16; 512];
+    let mut len = buf.len() as u32;
+    let ok = unsafe { QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(buf.as_mut_ptr()), &mut len) }.is_ok();
+    let _ = unsafe { CloseHandle(h) };
+    let path = String::from_utf16_lossy(&buf[..len as usize]);
+    ok.then(|| path.rsplit('\\').next().unwrap_or_default().to_lowercase())
+}
+
 pub fn relaunch_as_admin() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let exe: Vec<u16> = exe.as_os_str().encode_wide_z();

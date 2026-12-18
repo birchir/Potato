@@ -404,6 +404,22 @@ $pw = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::Unicode.Ge
 Set-ItemProperty $k Password $pw -Type Binary
 "#;
 
+/// PowerShell: every shortcut for the alt `$env:POTATO_NAME` anywhere on the desktop, folders included, the shared
+/// Public desktop too: found by what it opens (RDP Plus with its name or address, Remote Desktop with its .rdp file or
+/// address), not by its file name, so ones the user renamed, moved into a folder or made by hand count.
+const FIND_SHORTCUTS: &str = r#"
+function Find-AltShortcuts {
+    $n = [regex]::Escape($env:POTATO_NAME); $a = [regex]::Escape($env:POTATO_ADDR)
+    $want = "(^|\s)/(i:""?$n""?|v:$a)(\s|$)|\\$n\.rdp""?(\s|$)"
+    $sh = New-Object -ComObject WScript.Shell
+    @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory')) | Where-Object { $_ -and (Test-Path $_) } |
+        ForEach-Object { Get-ChildItem $_ -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue } | Where-Object {
+            $l = $sh.CreateShortcut($_.FullName)
+            ($l.TargetPath -match '\\(rdp|mstsc)\.exe$' -and $l.Arguments -match $want) -or $_.BaseName -in @($env:POTATO_NAME, "$env:POTATO_NAME (Remote Desktop)")
+        }
+}
+"#;
+
 /// Remove an alt: signed out, its Windows account and its files (C:\Users\<name>, Roblox in it too) deleted, or just
 /// taken out of Remote Desktop Users if it isn't a local account; then its saved login, .rdp file and desktop shortcut.
 pub fn remove_account(name: &str) -> Result<(), String> {
@@ -425,11 +441,11 @@ if ($u) {
 cmdkey "/delete:TERMSRV/$env:POTATO_ADDR" | Out-Null
 $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.AccountDomainSid.Value
 Remove-Item "HKCU:\Software\Remote Desktop Plus\$sid\Profiles\$n" -Recurse -Force -ErrorAction SilentlyContinue
-foreach ($l in "$n.lnk", "$n (Remote Desktop).lnk") { Remove-Item (Join-Path ([Environment]::GetFolderPath('Desktop')) $l) -Force -ErrorAction SilentlyContinue }
+Find-AltShortcuts | Remove-Item -Force -ErrorAction SilentlyContinue
 Remove-Item $env:POTATO_RDP -Force -ErrorAction SilentlyContinue
 "#;
     let rdp = store().join("rdp").join(format!("{name}.rdp"));
-    system::powershell(REMOVE, &[("POTATO_USER", name), ("POTATO_ADDR", &address(name)), ("POTATO_RDP", &rdp.to_string_lossy())])
+    system::powershell(&format!("{FIND_SHORTCUTS}{REMOVE}"), &[("POTATO_USER", name), ("POTATO_NAME", name), ("POTATO_ADDR", &address(name)), ("POTATO_RDP", &rdp.to_string_lossy())])
         .map(|_| ()).map_err(|_| format!("Couldn't Remove {name}"))
 }
 
@@ -517,10 +533,7 @@ fn catch_up_rdp_plus(name: &str, size: (u32, u32)) {
     if let Some((user, pass)) = system::read_rdp_login(&address(name)) {
         let _ = system::powershell(RDP_PLUS_PROFILE, &[("POTATO_USER", &user), ("POTATO_PASS", &pass), ("POTATO_ONLY_NEW", "1")]);
     }
-    let old = std::env::var_os("USERPROFILE").map(|h| PathBuf::from(h).join("Desktop").join(format!("{name} (Remote Desktop).lnk")));
-    if old.is_some_and(|p| p.exists()) {
-        let _ = desktop_shortcut(name, size);
-    }
+    let _ = shortcut(name, size, true);   // only fixes ones that exist: one the user deleted stays deleted
 }
 
 /// RDP Plus's command line for the account, the user's own shortcut string with the account's address, name and
@@ -533,6 +546,12 @@ pub fn rdp_plus_args(name: &str, (w, h): (u32, u32)) -> String {
 /// Potato's folder so the shortcut keeps working if the download is moved) it runs that with the user's string;
 /// without it, Windows' Remote Desktop with the .rdp file. Either works without Potato running.
 pub fn desktop_shortcut(name: &str, size: (u32, u32)) -> Result<bool, String> {
+    shortcut(name, size, false)
+}
+
+/// The first shortcut `Find-AltShortcuts` finds is rewritten and renamed to the alt's name where it is (one in a folder
+/// first, as the user put it there); the rest are duplicates and go. None found: a new one on the desktop (unless only_fix).
+fn shortcut(name: &str, size: (u32, u32), only_fix: bool) -> Result<bool, String> {
     let file = write_file(name, size)?;
     const MAKE: &str = r#"
 $ErrorActionPreference = 'Stop'
@@ -542,8 +561,12 @@ if (-not (Test-Path $exe)) {
     if ($found) { Copy-Item $found $exe }
 }
 $desk = [Environment]::GetFolderPath('Desktop')
-Remove-Item (Join-Path $desk ($env:POTATO_NAME + ' (Remote Desktop).lnk')) -Force -ErrorAction SilentlyContinue   # the old name, before 1.5.1
-$lnk = Join-Path $desk ($env:POTATO_NAME + '.lnk')
+$found = @(Find-AltShortcuts | Sort-Object { $_.DirectoryName -eq $desk })   # one the user put in a folder wins
+if (-not $found -and $env:POTATO_ONLY_FIX) { return }
+$found | Select-Object -Skip 1 | Remove-Item -Force -ErrorAction SilentlyContinue
+$dir = if ($found) { $found[0].DirectoryName } else { $desk }
+$lnk = Join-Path $dir ($env:POTATO_NAME + '.lnk')
+if ($found -and $found[0].FullName -ne $lnk) { Move-Item $found[0].FullName $lnk -Force }
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
 if (Test-Path $exe) {
     $s.TargetPath = $exe
@@ -561,8 +584,9 @@ $s.Description = "Opens $env:POTATO_NAME in Remote Desktop with Potato's light s
 $s.Save()
 "#;
     let dir = store();
-    system::powershell(MAKE, &[("POTATO_NAME", name), ("POTATO_RDP", &file.to_string_lossy()),
-                               ("POTATO_DIR", &dir.to_string_lossy()), ("POTATO_ARGS", &rdp_plus_args(name, size))])
+    system::powershell(&format!("{FIND_SHORTCUTS}{MAKE}"), &[("POTATO_NAME", name), ("POTATO_RDP", &file.to_string_lossy()),
+                               ("POTATO_DIR", &dir.to_string_lossy()), ("POTATO_ARGS", &rdp_plus_args(name, size)),
+                               ("POTATO_ADDR", &address(name)), ("POTATO_ONLY_FIX", if only_fix { "1" } else { "" })])
         .map(|out| out.contains("plus")).map_err(|_| "Couldn't Make The Shortcut".into())
 }
 
