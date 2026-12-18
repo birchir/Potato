@@ -282,7 +282,7 @@ impl Engine {
         crate::preview::name_rdp_windows(&accounts);
         if !self.rdp_files_written && !accounts.is_empty() {
             for n in &accounts {
-                let _ = crate::rdp::write_file(n, self.config.rdp_wide.contains(n));
+                let _ = crate::rdp::write_file(n, self.config.rdp_size(n));
             }
             self.rdp_files_written = true;
         }
@@ -817,6 +817,9 @@ pub fn install_update(r: Release, update: Update) {
             return fail("Couldn't replace Potato.exe");
         }
         if std::process::Command::new(&me).spawn().is_ok() {
+            #[cfg(windows)]
+            crate::tray::quit();
+            #[cfg(not(windows))]
             std::process::exit(0);
         }
         fail("Updated. Close Potato and open it again.");

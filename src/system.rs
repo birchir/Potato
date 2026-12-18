@@ -536,6 +536,22 @@ pub fn powershell(script: &str, env: &[(&str, &str)]) -> Result<String, String> 
 
 /// Save a Remote Desktop login in Credential Manager (what `cmdkey /generic:TERMSRV/<host>` does), so mstsc
 /// signs in without asking and the password never sits in a file or a command line.
+/// The login `save_rdp_login` stored for a Remote Desktop address, as (user, password).
+pub fn read_rdp_login(host: &str) -> Option<(String, String)> {
+    use windows::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW};
+    let target = std::ffi::OsStr::new(&format!("TERMSRV/{host}")).encode_wide_z();
+    let mut cred: *mut CREDENTIALW = std::ptr::null_mut();
+    unsafe {
+        CredReadW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None, &mut cred).ok()?;
+        let c = &*cred;
+        let blob = if c.CredentialBlob.is_null() { &[][..] } else { std::slice::from_raw_parts(c.CredentialBlob, c.CredentialBlobSize as usize) };
+        let pass = String::from_utf16_lossy(&blob.as_chunks::<2>().0.iter().map(|b| u16::from_le_bytes(*b)).collect::<Vec<_>>());
+        let user = c.UserName.to_string().unwrap_or_default();
+        CredFree(cred as *const c_void);
+        Some((user, pass))
+    }
+}
+
 pub fn save_rdp_login(host: &str, user: &str, password: &str) -> bool {
     use windows::Win32::Security::Credentials::{CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW};
     let mut target = std::ffi::OsStr::new(&format!("TERMSRV/{host}")).encode_wide_z();
