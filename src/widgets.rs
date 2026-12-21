@@ -181,7 +181,6 @@ pub fn tab_item(ui: &mut Ui, kind: Icon, name: &str, picked: bool, alert: bool) 
 /// A page's name and a line about it, with its own buttons on the right.
 pub fn page_head(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        ui.add_space(4.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 2.0;
             ui.label(heading(title, 28.0).color(TEXT));
@@ -233,24 +232,19 @@ pub fn sections(ui: &mut Ui, picked: &mut usize, items: &[(Icon, &str)]) {
     }
 }
 
-/// A few facts in a line, each its name over it, no boxes.
+/// A few facts in one line of text: each value, then its name in grey. No box, no dividers.
 pub fn facts(ui: &mut Ui, items: &[(&str, String)]) {
-    // one box, the numbers split by thin lines, like the Overview's
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 72.0), Sense::hover());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, items.iter().map(|(n, v)| format!("{n} {v}")).collect::<Vec<_>>().join(", ")));
-    let p = ui.painter();
-    p.rect_filled(rect, CornerRadius::same(ROUND), CARD);
-    p.rect_stroke(rect, CornerRadius::same(ROUND), Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
-    let w = rect.width() / items.len() as f32;
-    for (i, (name, value)) in items.iter().enumerate() {
-        let left = rect.left() + w * i as f32;
-        if i > 0 {
-            p.vline(left, (rect.top() + 18.0)..=(rect.bottom() - 18.0), Stroke::new(1.0, LINE));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+        for (i, (name, value)) in items.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(18.0);
+            }
+            ui.label(RichText::new(*name).size(13.0).color(FAINT));
+            ui.label(semi(value, 13.5).color(TEXT));
         }
-        line_at(p, egui::pos2(left + 18.0, rect.center().y - 9.0), value, semi_font(16.0), TEXT, w - 30.0);
-        line_at(p, egui::pos2(left + 18.0, rect.center().y + 13.0), name, egui::FontId::proportional(12.0), FAINT, w - 30.0);
-    }
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
+    });
+    ui.add_space(18.0);
 }
 
 /// One fact in a list of them: its name, then it.
@@ -290,40 +284,19 @@ pub struct Stat {
     pub value: String,
 }
 
-/// One box: what's going on (title and a line) on the left, the numbers on the right split by thin lines.
-/// Narrow windows put the numbers on their own row under it.
+/// What's going on, as a line of text under the title: the title in white, its note, then each number and its name.
 pub fn stats(ui: &mut Ui, title: &str, note: &str, items: &[Stat]) {
-    let full = ui.available_width();
-    // each number gets the room it needs, so "19.0 GB / 31.1 GB" never runs into its neighbour
-    let cells: Vec<f32> = items.iter().map(|s| {
-        let v = ui.painter().layout_no_wrap(s.value.clone(), semi_font(18.0), TEXT).size().x;
-        let l = ui.painter().layout_no_wrap(s.name.into(), egui::FontId::proportional(12.0), FAINT).size().x;
-        v.max(l).max(84.0) + 40.0
-    }).collect();
-    let wide = full >= 300.0 + cells.iter().sum::<f32>();
-    let h = if wide { 76.0 } else { 136.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2(full, h), Sense::hover());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, items.iter().map(|s| format!("{} {}", s.name, s.value)).collect::<Vec<_>>().join(", ")));
-    let p = ui.painter().with_clip_rect(rect.intersect(ui.clip_rect()));
-    p.rect_filled(rect, CornerRadius::same(ROUND), CARD);
-    p.rect_stroke(rect, CornerRadius::same(ROUND), Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
-    let top = egui::Rect::from_min_size(rect.min, vec2(full, 76.0));
-    p.text(egui::pos2(rect.left() + 20.0, top.center().y - 10.0), egui::Align2::LEFT_CENTER, title, semi_font(16.0), TEXT);
-    p.text(egui::pos2(rect.left() + 20.0, top.center().y + 12.0), egui::Align2::LEFT_CENTER, note, egui::FontId::proportional(12.5), FAINT);
-    let row = if wide { top } else { egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() + 66.0), rect.max) };
-    if !wide {
-        p.hline(rect.x_range().shrink(1.0), row.top(), Stroke::new(1.0, LINE));
-    }
-    let w = full / items.len() as f32;
-    for (i, s) in items.iter().enumerate() {
-        let left = if wide { rect.right() - cells[i..].iter().sum::<f32>() } else { rect.left() + w * i as f32 };
-        if wide || i > 0 {
-            p.vline(left, (row.top() + 18.0)..=(row.bottom() - 18.0), Stroke::new(1.0, LINE));
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
+        ui.label(semi(title, 13.5).color(TEXT));
+        ui.label(RichText::new(note).size(13.0).color(FAINT));
+        for s in items {
+            ui.add_space(18.0);
+            ui.label(semi(&s.value, 13.5).color(TEXT));
+            ui.label(RichText::new(s.name).size(13.0).color(FAINT));
         }
-        p.text(egui::pos2(left + 18.0, row.center().y - 9.0), egui::Align2::LEFT_CENTER, &s.value, semi_font(18.0), TEXT);
-        p.text(egui::pos2(left + 18.0, row.center().y + 13.0), egui::Align2::LEFT_CENTER, s.name, egui::FontId::proportional(12.0), FAINT);
-    }
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
+    });
+    ui.add_space(22.0);
 }
 
 /// A graph of one share (0 to 1) over the last `span` seconds: its name and value over it, a line with a soft fill,
@@ -419,30 +392,28 @@ pub fn card<R>(ui: &mut Ui, title: &str, note: &str, body: impl FnOnce(&mut Ui) 
     card_with(ui, title, note, |_| {}, body)
 }
 
-/// `card` with something at the right of its title.
+/// `card` with something at the right of its title. No box around it: a section on the page, its title over a
+/// hairline, like a desktop app's group, so the page doesn't read as a stack of identical cards.
 pub fn card_with<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui) -> R) -> R {
-    let r = Frame::new().fill(CARD).stroke(Stroke::new(1.0, EDGE)).corner_radius(CornerRadius::same(ROUND)).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
+    let r = ui.vertical(|ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
         if !title.is_empty() {
             let row = ui.horizontal(|ui| {
                 ui.set_min_height(30.0);
-                ui.label(heading(title, 16.0).color(TEXT));
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    right(ui);
-                    if !note.is_empty() {
-                        ui.add(egui::Label::new(RichText::new(note).size(12.5).color(FAINT)).truncate());
-                    }
-                });
+                ui.label(heading(title, 15.0).color(TEXT));
+                if !note.is_empty() {
+                    ui.add_space(4.0);
+                    ui.add(egui::Label::new(RichText::new(note).size(12.5).color(FAINT)).truncate());
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
             }).response.rect;
-            // the hairline runs edge to edge, through the card's padding
-            let y = row.bottom() + 9.0;
-            ui.painter().hline((row.left() - 18.0)..=(row.right() + 18.0), y, Stroke::new(1.0, LINE));
-            ui.add_space(14.0);
+            ui.painter().hline(row.x_range(), row.bottom() + 6.0, Stroke::new(1.0, LINE));
+            ui.add_space(12.0);
         }
         body(ui)
     });
-    ui.add_space(GAP - ui.spacing().item_spacing.y);
+    ui.add_space(26.0);
     r.inner
 }
 

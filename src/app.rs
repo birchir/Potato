@@ -223,7 +223,7 @@ impl eframe::App for App {
         ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, CANVAS);   // shows between the panels
         egui::Panel::top("bar").exact_size(BAR).resizable(false).show_separator_line(false)
             .frame(Frame::new().fill(CHROME)).show(ui, |ui| self.top_bar(ui, &e));
-        egui::Panel::bottom("status").exact_size(58.0).resizable(false).show_separator_line(false)
+        egui::Panel::bottom("status").exact_size(30.0).resizable(false).show_separator_line(false)
             .frame(Frame::new().fill(CANVAS)).show(ui, |ui| status_bar(ui, &e));
         egui::CentralPanel::default().frame(Frame::new().fill(CANVAS)).show(ui, |ui| {
             if matches!(self.page, Page::Accounts | Page::Account(_)) {
@@ -330,9 +330,7 @@ impl App {
                 ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, EDGE));
             }
             let n = e.clients.len();
-            ui.label(RichText::new(if n == 0 { "Nothing Open".into() } else { format!("{n} Running") }).size(13.0).color(if n == 0 { FAINT } else { DIM }));
-            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-            ui.painter().circle_filled(dot.center(), 3.5, if n == 0 { OFF } else { LIVE });
+            ui.label(RichText::new(if n == 0 { "Nothing open".into() } else { format!("{} running", plural(n, "Roblox", "Roblox")) }).size(13.0).color(FAINT));
         });
     }
 
@@ -530,24 +528,19 @@ fn account_head(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, who:
     ui.add_space(12.0);
 }
 
-/// The bar along the bottom, like Doze's: what Potato is doing now on the left, the page keys on the right.
+/// The bar along the bottom: what Potato is doing now on the left, the page keys on the right. Plain text over a
+/// hairline, like a Windows status bar.
 fn status_bar(ui: &mut Ui, e: &Engine) {
     let full = ui.max_rect();
-    ui.painter().hline(full.x_range(), full.top(), Stroke::new(1.0, EDGE));
-    let bar = egui::Rect::from_min_max(full.min + vec2(14.0, 9.0), full.max - vec2(14.0, 9.0));
-    ui.painter().rect_filled(bar, 9.0, CARD);
-    ui.painter().rect_stroke(bar, 9.0, Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
-    ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(14.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+    ui.painter().hline(full.x_range(), full.top() + 0.5, Stroke::new(1.0, LINE));
+    ui.painter().rect_filled(full.with_min_y(full.top() + 1.0), 0.0, CHROME);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(full.shrink2(vec2(16.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
         let n = e.clients.len();
         let ram: u64 = e.clients.iter().map(|c| c.ram).sum();
-        ui.label(semi(&if n == 0 { "No Roblox Open".to_string() } else { format!("{} Open", plural(n, "Roblox", "Roblox")) }, 13.0).color(TEXT));
-        ui.label(RichText::new(if n == 0 { "Waiting for Roblox to start".to_string() } else { format!("{} RAM, {} freed so far", gb(ram), gb(e.freed)) }).size(13.0).color(FAINT));
+        let say = if n == 0 { "Waiting for Roblox to start".to_string() } else { format!("{} open, {} RAM, {} freed so far", plural(n, "Roblox", "Roblox"), gb(ram), gb(e.freed)) };
+        ui.label(RichText::new(say).size(12.0).color(FAINT));
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.x = 5.0;
-            ui.label(RichText::new("Switch Pages").size(12.5).color(FAINT));
-            kbd(ui, "1-5");
-            kbd(ui, "Ctrl");
+            ui.label(RichText::new("Ctrl+1 to 5 switches pages").size(12.0).color(FAINT));
         });
     });
 }
@@ -715,8 +708,8 @@ impl App {
         let mut users: Vec<&str> = e.clients.iter().map(|c| c.sid.as_str()).collect();
         users.sort();
         users.dedup();
-        let title = if e.clients.is_empty() { "No Roblox Open".to_string() } else { format!("{} Open", plural(e.clients.len(), "Roblox", "Roblox")) };
-        let note = if e.clients.is_empty() { "Potato starts working when one opens".to_string() } else { format!("On {}", plural(users.len(), "account", "accounts")) };
+        let title = if e.clients.is_empty() { "No Roblox Open".to_string() } else { format!("{} open", plural(e.clients.len(), "Roblox", "Roblox")) };
+        let note = if e.clients.is_empty() { "Potato starts working when one opens".to_string() } else { format!("on {}", plural(users.len(), "account", "accounts")) };
         stats(ui, &title, &note, &[
             Stat { name: "Roblox RAM", value: gb(ram) },
             Stat { name: "Roblox CPU", value: format!("{:.0}%", roblox_cpu(e)) },
@@ -749,7 +742,7 @@ impl App {
         let mut act: Option<(&'static str, String)> = None;
         let mut open = None;
         // pictures fill the row; each size has fewer across than the one below it, so all three always differ
-        let (gap, avail) = (12.0, ui.available_width() - 44.0);
+        let (gap, avail) = (16.0, ui.available_width());
         let fit = |min: u32| (((avail + gap) / (min as f32 + gap)) as usize).max(1);
         let small = fit(SMALL).max(3);
         let mut medium = fit(MEDIUM).min(small - 1).max(1);
@@ -849,32 +842,34 @@ impl App {
         card(ui, "Playing Now", &note, |ui| {
             if clients.is_empty() {
                 empty(ui, Icon::People, "Nobody Is Playing", "Each Roblox shows its game, RAM and CPU here");
+                return;
             }
-            for (i, c) in clients.into_iter().enumerate() {
+            // a table, like Task Manager: the columns named once at the top, the numbers lined up under them
+            let (ram_x, cpu_x) = (ui.available_width() - 64.0, ui.available_width());
+            let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
+            let small = egui::FontId::proportional(11.5);
+            ui.painter().text(head.left_center(), egui::Align2::LEFT_CENTER, "Account", small.clone(), FAINT);
+            ui.painter().text(egui::pos2(head.left() + ram_x, head.center().y), egui::Align2::RIGHT_CENTER, "RAM", small.clone(), FAINT);
+            ui.painter().text(egui::pos2(head.left() + cpu_x, head.center().y), egui::Align2::RIGHT_CENTER, "CPU", small, FAINT);
+            for c in clients {
                 let (name, key) = self.client_name(e, c);
                 let doing = self.playing(e, &[c]);
                 let pic = self.avatars.texture(ui.ctx(), &key);
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} Settings")));
                 let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
                 let p = ui.painter();
-                if i > 0 {
-                    p.hline((rect.left() - 18.0)..=(rect.right() + 18.0), rect.top() - 2.0, Stroke::new(1.0, LINE));
-                }
-                p.rect_filled(rect.expand2(vec2(8.0, -1.0)), 8.0, CARD_HI.gamma_multiply(hover));
-                paint_avatar(p, pic.as_ref(), &name, egui::pos2(rect.left() + 15.0, rect.center().y), 30.0, true, CARD);
-                let bar_w = (rect.width() * 0.3).clamp(84.0, 140.0);
-                let words = rect.width() - 40.0 - bar_w - 16.0;
+                p.hline(rect.x_range(), rect.top() - 3.0, Stroke::new(1.0, LINE));
+                p.rect_filled(rect.expand2(vec2(6.0, -1.0)), 4.0, CARD_HI.gamma_multiply(hover));
+                paint_avatar(p, pic.as_ref(), &name, egui::pos2(rect.left() + 14.0, rect.center().y), 28.0, false, CANVAS);
+                let words = ram_x - 110.0;
                 let game = if doing == "Playing" { "Open".to_string() } else { doing };
-                let on = if name == c.user { String::new() } else { format!(" · {}", c.user) };
-                line_at(p, egui::pos2(rect.left() + 40.0, rect.center().y - 9.0), &name, semi_font(13.5), TEXT, words);
-                line_at(p, egui::pos2(rect.left() + 40.0, rect.center().y + 10.0), &format!("{game}{on}"), egui::FontId::proportional(12.0), FAINT, words);
+                let on = if name == c.user { String::new() } else { format!(", on {}", c.user) };
+                line_at(p, egui::pos2(rect.left() + 38.0, rect.center().y - 8.0), &name, semi_font(13.5), TEXT, words);
+                line_at(p, egui::pos2(rect.left() + 38.0, rect.center().y + 9.0), &format!("{game}{on}"), egui::FontId::proportional(12.0), FAINT, words);
                 let cpu = e.cpu_pct.get(&c.pid).copied().unwrap_or(0.0).max(0.0);
-                let bar = egui::Rect::from_min_size(egui::pos2(rect.right() - bar_w, rect.center().y + 7.0), vec2(bar_w, 3.0));
-                p.text(egui::pos2(bar.left(), rect.center().y - 6.0), egui::Align2::LEFT_CENTER, gb(c.ram), egui::FontId::proportional(12.0), DIM);
-                p.text(egui::pos2(bar.right(), rect.center().y - 6.0), egui::Align2::RIGHT_CENTER, format!("{cpu:.0}% CPU"), semi_font(12.0), TEXT);
-                p.rect_filled(bar, 1.5, LINE);
-                p.rect_filled(egui::Rect::from_min_size(bar.min, vec2(bar_w * (cpu / 100.0).clamp(0.02, 1.0), 3.0)), 1.5, LIVE);
+                p.text(egui::pos2(rect.left() + ram_x, rect.center().y), egui::Align2::RIGHT_CENTER, gb(c.ram), egui::FontId::proportional(13.0), DIM);
+                p.text(egui::pos2(rect.left() + cpu_x, rect.center().y), egui::Align2::RIGHT_CENTER, format!("{cpu:.0}%"), egui::FontId::proportional(13.0), DIM);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.page = Page::Account(e.roblox_ids.get(&c.pid).map_or_else(|| c.sid.clone(), |id| crate::config::roblox_key(*id)));
                 }
@@ -900,13 +895,12 @@ impl App {
         };
         let ram: u64 = e.clients.iter().filter(|c| pids.contains(&c.pid)).map(|c| c.ram).sum();
         let cpu: f32 = pids.iter().filter_map(|p| e.cpu_pct.get(p)).sum::<f32>().max(0.0) + 0.0;
-        let (rect, _) = ui.allocate_exact_size(vec2(w, ((w - 16.0) * 9.0 / 16.0).floor() + 52.0), Sense::hover());
-        let pic = egui::Rect::from_min_size(rect.min + vec2(8.0, 8.0), vec2(w - 16.0, rect.height() - 52.0));
+        let (rect, _) = ui.allocate_exact_size(vec2(w, (w * 9.0 / 16.0).floor() + 36.0), Sense::hover());
+        let pic = egui::Rect::from_min_size(rect.min, vec2(w, rect.height() - 36.0));
         let bar = egui::Rect::from_min_max(egui::pos2(rect.left(), pic.bottom()), rect.max);
         let resp = ui.interact(pic, ui.scope_id().with(("tile", &t.name, t.pid)), Sense::click());
         resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("Picture Of {}", t.name)));
-        ui.painter().rect_filled(rect, 18.0, WELL);
-        ui.painter().rect_filled(pic, 4.0, Color32::BLACK);
+        ui.painter().rect_filled(pic, 6.0, Color32::BLACK);
         let word = match &t.win {
             Some(win) if !win.minimized => {
                 let ppp = ui.ctx().pixels_per_point();
@@ -922,12 +916,12 @@ impl App {
             ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, word, egui::FontId::proportional(13.0), FAINT);
         }
         let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
-        ui.painter().rect_stroke(rect, 18.0, Stroke::new(1.5, TEXT.gamma_multiply(hover)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(pic, 6.0, Stroke::new(1.0, EDGE.lerp_to_gamma(TEXT, hover)), egui::StrokeKind::Inside);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(win) = &t.win {
             crate::preview::focus(win.hwnd);
         }
         {
-            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(16.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
+            let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(2.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));
             ui.spacing_mut().item_spacing.x = 12.0;
             if let Some(u) = &t.user && !pids.is_empty() {
                 if w > 180.0 && link(ui, "Free RAM").on_hover_text("Frees the RAM this Roblox isn't using right now").clicked() {
@@ -942,9 +936,6 @@ impl App {
                 }
             }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                ui.spacing_mut().item_spacing.x = 8.0;
-                let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
-                ui.painter().circle_filled(dot.center(), 4.0, if pids.is_empty() { OFF } else { LIVE });
                 ui.add(egui::Label::new(semi(&t.name, 13.5).color(TEXT)).truncate());
             });
         }
@@ -976,8 +967,8 @@ impl App {
                 self.account_list(ui, e, &rows, &chosen);
             });
         });
-        ui.painter().rect_filled(panel, CornerRadius::same(ROUND), CARD);
-        ui.painter().rect_stroke(panel, CornerRadius::same(ROUND), Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
+        // an inspector pane beside the list, like a file manager's details pane: a hairline on its left, no box
+        ui.painter().vline(panel.left(), panel.y_range(), Stroke::new(1.0, LINE));
         ui.scope_builder(egui::UiBuilder::new().max_rect(panel.shrink2(vec2(0.0, 2.0))), |ui| {
             egui::ScrollArea::vertical().id_salt(("account", &chosen)).auto_shrink(false).show(ui, |ui| {
                 Frame::new().inner_margin(Margin::same(22)).show(ui, |ui| {
