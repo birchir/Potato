@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use windows::Win32::Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM};
 use windows::Win32::System::Threading::{
-    CreateEventW, CreateMutexW, OpenMutexW, OpenProcess, PROCESS_NAME_WIN32, SYNCHRONIZATION_SYNCHRONIZE, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
+    CreateMutexW, OpenMutexW, OpenProcess, PROCESS_NAME_WIN32, SYNCHRONIZATION_SYNCHRONIZE, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetClientRect, GetWindowThreadProcessId, IsHungAppWindow, IsIconic, IsWindowVisible, IsZoomed, SW_MAXIMIZE, ShowWindow,
@@ -104,19 +104,26 @@ pub struct SessionJobs {
 }
 
 /// Multiple Roblox At Once, like Roblox Account Manager: a new Roblox closes the others in its login when it finds
-/// its lock free, so this login keeps the lock (the old mutex and the newer event) for as long as the setting is on.
+/// its lock free, so this login keeps the lock's names for as long as the setting is on. Both are taken as mutexes:
+/// holding ROBLOX_singletonEvent as an event stopped working with Roblox's October 2026 builds (Roblox just opens it),
+/// while a mutex by that name makes Roblox's own CreateEvent fail, so every client runs side by side. A name Roblox
+/// already holds (a Roblox was open) can't be taken: then nothing is kept and it tries again next second.
 fn hold_multi(on: bool, held: &mut Vec<isize>) {
-    if on == !held.is_empty() {
+    if (on && held.len() == 2) || (!on && held.is_empty()) {
         return;
     }
+    for h in held.drain(..) {
+        let _ = unsafe { CloseHandle(HANDLE(h as *mut _)) };
+    }
     if on {
-        unsafe {
-            held.extend(CreateMutexW(None, true, w!("ROBLOX_singletonMutex")).ok().map(|h| h.0 as isize));
-            held.extend(CreateEventW(None, true, false, w!("ROBLOX_singletonEvent")).ok().map(|h| h.0 as isize));
+        for name in [w!("ROBLOX_singletonMutex"), w!("ROBLOX_singletonEvent")] {
+            // an existing Roblox event by that name makes this fail (one object per name, whatever its kind)
+            held.extend(unsafe { CreateMutexW(None, true, name) }.ok().map(|h| h.0 as isize));
         }
-    } else {
-        for h in held.drain(..) {
-            let _ = unsafe { CloseHandle(HANDLE(h as *mut _)) };
+        if held.len() < 2 {
+            for h in held.drain(..) {
+                let _ = unsafe { CloseHandle(HANDLE(h as *mut _)) };
+            }
         }
     }
 }
