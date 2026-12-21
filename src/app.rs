@@ -44,7 +44,8 @@ const MEDIUM: u32 = 290;
 const LARGE: u32 = 480;
 
 /// the rail's width, with the space around it
-const SIDE: f32 = 88.0;
+/// the top bar with the pages
+const BAR: f32 = 62.0;
 
 pub struct App {
     engine: Arc<Mutex<Engine>>,
@@ -212,7 +213,7 @@ impl eframe::App for App {
             }
         }
         let page_before = self.page.clone();
-        ui.input(|i| {   // Ctrl+1 to Ctrl+5: the pages, in the sidebar's order
+        ui.input(|i| {   // Ctrl+1 to Ctrl+5: the pages, in the top bar's order
             use egui::Key::*;
             let pages = [(Num1, Page::Overview), (Num2, Page::Accounts), (Num3, Page::RemoteDesktop), (Num4, Page::Performance), (Num5, Page::Settings)];
             if let Some((_, page)) = pages.into_iter().find(|(k, _)| i.modifiers.command && i.key_pressed(*k)) {
@@ -220,8 +221,10 @@ impl eframe::App for App {
             }
         });
         ui.painter().rect_filled(ui.ctx().content_rect(), 0.0, CANVAS);   // shows between the panels
-        egui::Panel::left("side").exact_size(SIDE).resizable(false).show_separator_line(false)
-            .frame(Frame::new().fill(CANVAS)).show(ui, |ui| self.rail(ui, &e));
+        egui::Panel::top("bar").exact_size(BAR).resizable(false).show_separator_line(false)
+            .frame(Frame::new().fill(CHROME)).show(ui, |ui| self.top_bar(ui, &e));
+        egui::Panel::bottom("status").exact_size(58.0).resizable(false).show_separator_line(false)
+            .frame(Frame::new().fill(CANVAS)).show(ui, |ui| status_bar(ui, &e));
         egui::CentralPanel::default().frame(Frame::new().fill(CANVAS)).show(ui, |ui| {
             if matches!(self.page, Page::Accounts | Page::Account(_)) {
                 let full = ui.available_rect_before_wrap();
@@ -284,18 +287,21 @@ fn plural(n: usize, one: &str, many: &str) -> String {
 }
 
 impl App {
-    /// The rail: the logo, the pages, and at the bottom the settings and your own account.
-    fn rail(&mut self, ui: &mut Ui, e: &Engine) {
+    /// The top bar: the logo, the pages as tabs, and on the right what's running and your own account.
+    fn top_bar(&mut self, ui: &mut Ui, e: &Engine) {
         let full = ui.max_rect();
-        let rail = egui::Rect::from_min_max(full.min + vec2(12.0, 12.0), egui::pos2(full.left() + 76.0, full.bottom() - 12.0));
-        ui.painter().rect_filled(rail, 32.0, CARD);
-        ui.painter().rect_stroke(rail, 32.0, Stroke::new(1.0, LINE), egui::StrokeKind::Inside);
-        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(rail.shrink2(vec2(0.0, 12.0))).layout(egui::Layout::top_down(egui::Align::Center)));
-        ui.spacing_mut().item_spacing.y = 4.0;
-        let (spot, _) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::hover());
-        ui.painter().circle_filled(spot.center(), 21.0, TEXT);
-        logo(ui.painter(), spot.center(), 1.8);
+        ui.painter().hline(full.x_range(), full.bottom() - 0.5, Stroke::new(1.0, LINE));
+        let inner = egui::Rect::from_min_max(full.min + vec2(18.0, 0.0), full.max - vec2(18.0, 1.0));
+        let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(egui::Layout::left_to_right(egui::Align::Center)));
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let (spot, _) = ui.allocate_exact_size(vec2(30.0, 30.0), Sense::hover());
+        logo(ui.painter(), spot.center(), 1.5);
+        ui.add_space(4.0);
+        ui.label(semi("Potato", 18.0).color(TEXT));
         ui.add_space(12.0);
+        let (bar, _) = ui.allocate_exact_size(vec2(1.0, 24.0), Sense::hover());
+        ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, EDGE));
+        ui.add_space(10.0);
         let rdp_warn = e.rdp.lock().unwrap().reverted(e.config.rdp_patched);
         let here = if matches!(self.page, Page::Account(_)) { Page::Accounts } else { self.page.clone() };
         let pages = [
@@ -303,26 +309,30 @@ impl App {
             (Icon::People, "Accounts", Page::Accounts, false),
             (Icon::Desktop, "RDPs", Page::RemoteDesktop, rdp_warn),
             (Icon::Gauge, "Performance", Page::Performance, false),
+            (Icon::Gear, "Settings", Page::Settings, false),
         ];
         for (kind, name, page, alert) in pages {
-            if rail_item(ui, kind, name, here == page, alert).clicked() {
+            if tab_item(ui, kind, name, here == page, alert).clicked() {
                 self.page = page;
             }
         }
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
-            ui.spacing_mut().item_spacing.y = 6.0;
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 10.0;
             if let Some(me) = e.profiles.iter().find(|p| p.sid == e.me) {
                 let pic = self.avatars.texture(ui.ctx(), &me.name);
-                let (r, resp) = ui.allocate_exact_size(vec2(42.0, 42.0), Sense::click());
+                let (r, resp) = ui.allocate_exact_size(vec2(32.0, 32.0), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, "Your Account"));
-                paint_avatar(ui.painter(), pic.as_ref(), &me.name, r.center(), 40.0, false, CARD);
+                paint_avatar(ui.painter(), pic.as_ref(), &me.name, r.center(), 30.0, false, CANVAS);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text(&me.name).clicked() {
                     self.page = Page::Account(me.sid.clone());
                 }
+                let (bar, _) = ui.allocate_exact_size(vec2(1.0, 24.0), Sense::hover());
+                ui.painter().vline(bar.center().x, bar.y_range(), Stroke::new(1.0, EDGE));
             }
-            if rail_item(ui, Icon::Gear, "Settings", here == Page::Settings, false).clicked() {
-                self.page = Page::Settings;
-            }
+            let n = e.clients.len();
+            ui.label(RichText::new(if n == 0 { "Nothing Open".into() } else { format!("{n} Running") }).size(13.0).color(if n == 0 { FAINT } else { DIM }));
+            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 8.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 3.5, if n == 0 { OFF } else { LIVE });
         });
     }
 
@@ -346,10 +356,10 @@ impl App {
         }
         let come = egui::emath::easing::back_out((age / life).min(1.0));
         let go = 1.0 - ((age - show) / life).clamp(0.0, 1.0);
-        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, vec2(SIDE / 2.0, -22.0 + (1.0 - come) * 18.0))
+        egui::Area::new(egui::Id::unique("toast")).anchor(egui::Align2::CENTER_BOTTOM, vec2(0.0, -76.0 + (1.0 - come) * 18.0))
             .interactable(false).show(ctx, |ui| {
                 ui.set_opacity(come.min(1.0) * go);
-                Frame::new().fill(TEXT).corner_radius(CornerRadius::same(22)).inner_margin(Margin::symmetric(18, 4))
+                Frame::new().fill(TEXT).corner_radius(CornerRadius::same(12)).inner_margin(Margin::symmetric(18, 4))
                     .shadow(egui::Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(140) }).show(ui, |ui| {
                         ui.horizontal(|ui| {
                             ui.add(egui::Label::new(semi(text, 13.5).color(CANVAS)).extend());   // one line, never squeezed by the window edge
@@ -520,6 +530,28 @@ fn account_head(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, who:
     ui.add_space(12.0);
 }
 
+/// The bar along the bottom, like Doze's: what Potato is doing now on the left, the page keys on the right.
+fn status_bar(ui: &mut Ui, e: &Engine) {
+    let full = ui.max_rect();
+    ui.painter().hline(full.x_range(), full.top(), Stroke::new(1.0, EDGE));
+    let bar = egui::Rect::from_min_max(full.min + vec2(14.0, 9.0), full.max - vec2(14.0, 9.0));
+    ui.painter().rect_filled(bar, 9.0, CARD);
+    ui.painter().rect_stroke(bar, 9.0, Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
+    ui.scope_builder(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(14.0, 0.0))).layout(egui::Layout::left_to_right(egui::Align::Center)), |ui| {
+        ui.spacing_mut().item_spacing.x = 8.0;
+        let n = e.clients.len();
+        let ram: u64 = e.clients.iter().map(|c| c.ram).sum();
+        ui.label(semi(&if n == 0 { "No Roblox Open".to_string() } else { format!("{} Open", plural(n, "Roblox", "Roblox")) }, 13.0).color(TEXT));
+        ui.label(RichText::new(if n == 0 { "Waiting for Roblox to start".to_string() } else { format!("{} RAM, {} freed so far", gb(ram), gb(e.freed)) }).size(13.0).color(FAINT));
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 5.0;
+            ui.label(RichText::new("Switch Pages").size(12.5).color(FAINT));
+            kbd(ui, "1-5");
+            kbd(ui, "Ctrl");
+        });
+    });
+}
+
 /// A line across the details, with room around it.
 fn split(ui: &mut Ui) {
     ui.add_space(8.0);
@@ -529,16 +561,18 @@ fn split(ui: &mut Ui) {
 }
 
 /// A page with its sections down the left and the chosen one's settings beside them.
-fn split_page(ui: &mut Ui, section: &mut usize, names: &[&str], body: impl FnOnce(&mut Ui, usize)) {
+/// Like Doze: the side menu sits under the page's name, a line between it and the settings.
+fn split_page(ui: &mut Ui, section: &mut usize, names: &[(Icon, &str)], body: impl FnOnce(&mut Ui, usize)) {
     let avail = ui.available_width();
-    let side = (avail * 0.2).clamp(140.0, 220.0);
+    let side = (avail * 0.2).clamp(150.0, 200.0);
     ui.horizontal_top(|ui| {
         ui.spacing_mut().item_spacing.x = GAP;
-        ui.vertical(|ui| {
+        let col = ui.vertical(|ui| {
             ui.set_width(side);
-            ui.add_space(10.0);
             sections(ui, section, names);
         });
+        let r = col.response.rect;
+        ui.painter().vline(r.right() + GAP / 2.0, r.top()..=ui.clip_rect().bottom(), Stroke::new(1.0, EDGE));
         ui.vertical(|ui| {
             ui.set_width(avail - side - GAP);
             body(ui, *section);
@@ -624,13 +658,17 @@ struct Tile {
 }
 
 impl App {
-    /// A dashboard: the numbers, every window live, the PC's graph, the silver card with the actions, and who's playing.
+    /// A dashboard: the actions by the title, one box of numbers, every window live, the PC's graph, and who's playing.
     fn overview_page(&mut self, ui: &mut Ui, e: &mut Engine) {
         ui.ctx().request_repaint_after(Duration::from_secs(1));
-        let me = e.profiles.iter().find(|p| p.sid == e.me).map(|p| format!(", {}", p.name)).unwrap_or_default();
-        let part = match crate::system::local_minutes() / 60 { 5..12 => "morning", 12..18 => "afternoon", _ => "evening" };
-        page_head(ui, &format!("Good {part}{me}"), "Here's how Roblox is running on this PC", |ui| {
+        page_head(ui, "Overview", "", |ui| {
             let busy = *self.busy.lock().unwrap();
+            if button(ui, Some(Icon::Broom), "Free Roblox RAM", busy == Some("trim"), true).on_hover_text("Frees the RAM every Roblox isn't using right now").clicked() {
+                self.run_action("trim", ui.ctx(), |e| e.trim_all(true));
+            }
+            if button(ui, Some(Icon::Ram), "Free PC RAM", busy == Some("clean"), false).on_hover_text("Clears files Windows keeps in RAM just in case").clicked() {
+                self.run_action("clean", ui.ctx(), |e| e.clean(true));
+            }
             let armed = self.confirm_restart.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
             if button(ui, Some(Icon::Restart), if armed { "Click Again To Restart" } else { "Restart Roblox" }, busy == Some("restart"), false)
                 .on_hover_text("Closes every Roblox and opens each one again in the same server").clicked() {
@@ -645,69 +683,46 @@ impl App {
                 ui.ctx().request_repaint_after(Duration::from_millis(250));
             }
         });
+        self.numbers(ui, e);
         let avail = ui.available_width();
         if avail < 840.0 {
-            self.numbers(ui, e);
-            self.silver_card(ui, e);
             self.live_card(ui, e);
             self.playing_card(ui, e);
             self.graph_card(ui, e);
             return;
         }
-        let side = (avail * 0.26).clamp(308.0, 360.0);
+        let side = (avail * 0.36).clamp(340.0, 460.0);
         ui.horizontal_top(|ui| {
             ui.spacing_mut().item_spacing.x = GAP;
             ui.vertical(|ui| {
                 ui.set_width(avail - side - GAP);
-                self.numbers(ui, e);
                 self.live_card(ui, e);
                 self.graph_card(ui, e);
             });
             ui.vertical(|ui| {
                 ui.set_width(side);
-                self.silver_card(ui, e);
                 self.playing_card(ui, e);
             });
         });
     }
 
+    /// The one box of numbers under the title: what's open, then Roblox's RAM and CPU, the PC's RAM and what Potato freed.
     fn numbers(&self, ui: &mut Ui, e: &Engine) {
         let ram: u64 = e.clients.iter().map(|c| c.ram).sum();
+        let (used, total) = e.memory;
+        // counts to the new value instead of jumping (follow through)
+        let shown = ui.ctx().animate_value_with_time(egui::Id::unique("ram-used"), used as f32, dur(0.6)) as u64;
         let mut users: Vec<&str> = e.clients.iter().map(|c| c.sid.as_str()).collect();
         users.sort();
         users.dedup();
-        stats(ui, &[
-            Stat { name: "Roblox Open", value: e.clients.len().to_string(), note: format!("On {}", plural(users.len(), "account", "accounts")), icon: Icon::Windows },
-            Stat { name: "Roblox RAM", value: gb(ram), note: "All of them together".into(), icon: Icon::Ram },
-            Stat { name: "Roblox CPU", value: format!("{:.0}%", roblox_cpu(e)), note: "Of the whole PC".into(), icon: Icon::Chip },
-            Stat { name: "RAM Freed", value: gb(e.freed), note: "By Potato so far".into(), icon: Icon::Broom },
-        ], 150.0);
-    }
-
-    /// The PC's RAM, and the two ways to free it.
-    fn silver_card(&mut self, ui: &mut Ui, e: &Engine) {
-        let (used, total) = e.memory;
-        let busy = *self.busy.lock().unwrap();
-        // counts to the new value instead of jumping (follow through)
-        let shown = ui.ctx().animate_value_with_time(egui::Id::unique("ram-used"), used as f32, dur(0.6));
-        silver(ui, 188.0, |ui| {
-            ui.spacing_mut().item_spacing = vec2(8.0, 0.0);
-            let rect = ui.max_rect();
-            let ink = CANVAS;
-            ui.label(RichText::new("PC RAM In Use").size(13.5).color(ink));
-            ui.add_space(6.0);
-            ui.label(semi(&gb(shown as u64), 34.0).color(ink));
-            ui.label(RichText::new(format!("Of {}, {} free", gb(total), gb(total.saturating_sub(used)))).size(13.0).color(ink));
-            let bottom = egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom() - 38.0), rect.max);
-            let mut ui = ui.new_child(egui::UiBuilder::new().max_rect(bottom).layout(egui::Layout::left_to_right(egui::Align::Center)));
-            if solid(&mut ui, "Free Roblox RAM", busy == Some("trim")).on_hover_text("Frees the RAM every Roblox isn't using right now").clicked() {
-                self.run_action("trim", ui.ctx(), |e| e.trim_all(true));
-            }
-            if glass(&mut ui, "Free PC RAM", busy == Some("clean")).on_hover_text("Clears files Windows keeps in RAM just in case").clicked() {
-                self.run_action("clean", ui.ctx(), |e| e.clean(true));
-            }
-        });
-        ui.add_space(GAP - ui.spacing().item_spacing.y);
+        let title = if e.clients.is_empty() { "No Roblox Open".to_string() } else { format!("{} Open", plural(e.clients.len(), "Roblox", "Roblox")) };
+        let note = if e.clients.is_empty() { "Potato starts working when one opens".to_string() } else { format!("On {}", plural(users.len(), "account", "accounts")) };
+        stats(ui, &title, &note, &[
+            Stat { name: "Roblox RAM", value: gb(ram) },
+            Stat { name: "Roblox CPU", value: format!("{:.0}%", roblox_cpu(e)) },
+            Stat { name: "PC RAM In Use", value: format!("{} / {}", gb(shown), gb(total)) },
+            Stat { name: "Freed By Potato", value: gb(e.freed) },
+        ]);
     }
 
     /// Every window live, and a button for each closed alt.
@@ -746,7 +761,7 @@ impl App {
         let mut size = self.tile_w.unwrap_or(if tiles.len() > medium { SMALL } else { MEDIUM });
         let cols = match size { SMALL => small, MEDIUM => medium, _ => large };
         let mut picked = false;
-        let note = if tiles.is_empty() { "Nothing open right now".into() } else { format!("{} open, click one to go to it", plural(tiles.len(), "window", "windows")) };
+        let note = if tiles.is_empty() { "Nothing open right now".into() } else { format!("{} open", tiles.len()) };
         card_with(ui, "Live Windows", &note, |ui| {
             let id = ui.scope_id().with("tile-size");
             picked = segmented(ui, id, &mut size, &[(SMALL, "Small"), (MEDIUM, "Medium"), (LARGE, "Large")]);
@@ -826,42 +841,40 @@ impl App {
         });
     }
 
-    /// Everyone playing, the heaviest first: a click opens its settings.
+    /// Everyone playing, the heaviest first: avatar, name, game and RAM, and a thin gold bar of their CPU. A click opens its settings.
     fn playing_card(&mut self, ui: &mut Ui, e: &Engine) {
         let mut clients: Vec<&crate::system::Client> = e.clients.iter().collect();
         clients.sort_by_key(|c| std::cmp::Reverse(c.ram));
-        card(ui, "Playing Now", "Click one to change its settings", |ui| {
+        let note = if clients.is_empty() { String::new() } else { format!("{} playing", clients.len()) };
+        card(ui, "Playing Now", &note, |ui| {
             if clients.is_empty() {
                 empty(ui, Icon::People, "Nobody Is Playing", "Each Roblox shows its game, RAM and CPU here");
             }
-            for c in clients {
+            for (i, c) in clients.into_iter().enumerate() {
                 let (name, key) = self.client_name(e, c);
                 let doing = self.playing(e, &[c]);
                 let pic = self.avatars.texture(ui.ctx(), &key);
-                let mut job = egui::text::LayoutJob::default();
-                let bold = egui::TextFormat { font_id: semi_font(13.5), color: TEXT, ..Default::default() };
-                let plain = egui::TextFormat { font_id: egui::FontId::proportional(13.5), color: DIM, ..Default::default() };
-                job.append(&name, 0.0, bold.clone());
-                if doing == "Playing" {
-                    job.append(" is open", 0.0, plain);
-                } else {
-                    job.append(" in ", 0.0, plain);
-                    job.append(&doing, 0.0, bold);
-                }
-                job.wrap.max_width = ui.available_width() - 56.0;
-                let says = ui.painter().layout_job(job);
-                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), says.size().y + 36.0), Sense::click());
+                let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::click());
                 resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("{name} Settings")));
                 let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
                 let p = ui.painter();
-                p.rect_filled(rect.expand2(vec2(10.0, 0.0)), 16.0, CARD_HI.gamma_multiply(hover));
-                paint_avatar(p, pic.as_ref(), &name, egui::pos2(rect.left() + 20.0, rect.center().y), 40.0, true, CARD);
-                let y = rect.top() + 8.0;
-                let next = y + says.size().y + 1.0;
-                p.galley(egui::pos2(rect.left() + 54.0, y), says, TEXT);
-                let cpu = e.cpu_pct.get(&c.pid).copied().unwrap_or(0.0).max(0.0) + 0.0;
-                let on = if name == c.user { String::new() } else { format!(", on {}", c.user) };
-                p.text(egui::pos2(rect.left() + 54.0, next), egui::Align2::LEFT_TOP, format!("{}, {cpu:.0}% CPU{on}", gb(c.ram)), egui::FontId::proportional(12.5), FAINT);
+                if i > 0 {
+                    p.hline((rect.left() - 18.0)..=(rect.right() + 18.0), rect.top() - 2.0, Stroke::new(1.0, LINE));
+                }
+                p.rect_filled(rect.expand2(vec2(8.0, -1.0)), 8.0, CARD_HI.gamma_multiply(hover));
+                paint_avatar(p, pic.as_ref(), &name, egui::pos2(rect.left() + 15.0, rect.center().y), 30.0, true, CARD);
+                let bar_w = (rect.width() * 0.3).clamp(84.0, 140.0);
+                let words = rect.width() - 40.0 - bar_w - 16.0;
+                let game = if doing == "Playing" { "Open".to_string() } else { doing };
+                let on = if name == c.user { String::new() } else { format!(" · {}", c.user) };
+                line_at(p, egui::pos2(rect.left() + 40.0, rect.center().y - 9.0), &name, semi_font(13.5), TEXT, words);
+                line_at(p, egui::pos2(rect.left() + 40.0, rect.center().y + 10.0), &format!("{game}{on}"), egui::FontId::proportional(12.0), FAINT, words);
+                let cpu = e.cpu_pct.get(&c.pid).copied().unwrap_or(0.0).max(0.0);
+                let bar = egui::Rect::from_min_size(egui::pos2(rect.right() - bar_w, rect.center().y + 7.0), vec2(bar_w, 3.0));
+                p.text(egui::pos2(bar.left(), rect.center().y - 6.0), egui::Align2::LEFT_CENTER, gb(c.ram), egui::FontId::proportional(12.0), DIM);
+                p.text(egui::pos2(bar.right(), rect.center().y - 6.0), egui::Align2::RIGHT_CENTER, format!("{cpu:.0}% CPU"), semi_font(12.0), TEXT);
+                p.rect_filled(bar, 1.5, LINE);
+                p.rect_filled(egui::Rect::from_min_size(bar.min, vec2(bar_w * (cpu / 100.0).clamp(0.02, 1.0), 3.0)), 1.5, LIVE);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
                     self.page = Page::Account(e.roblox_ids.get(&c.pid).map_or_else(|| c.sid.clone(), |id| crate::config::roblox_key(*id)));
                 }
@@ -964,6 +977,7 @@ impl App {
             });
         });
         ui.painter().rect_filled(panel, CornerRadius::same(ROUND), CARD);
+        ui.painter().rect_stroke(panel, CornerRadius::same(ROUND), Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
         ui.scope_builder(egui::UiBuilder::new().max_rect(panel.shrink2(vec2(0.0, 2.0))), |ui| {
             egui::ScrollArea::vertical().id_salt(("account", &chosen)).auto_shrink(false).show(ui, |ui| {
                 Frame::new().inner_margin(Margin::same(22)).show(ui, |ui| {
@@ -1248,7 +1262,7 @@ impl App {
             });
         });
         let mut section = self.perf_tab;
-        split_page(ui, &mut section, &["Optimize", "Fine Tune", "Windows"], |ui, at| match at {
+        split_page(ui, &mut section, &[(Icon::Bolt, "Optimize"), (Icon::Options, "Fine Tune"), (Icon::Windows, "Windows")], |ui, at| match at {
             0 => {
                 let note = if done == items.len() { "Your PC is fully optimized".to_string() } else { format!("{done} of {} on", items.len()) };
                 card(ui, "Optimize", &note, |ui| {
@@ -1472,70 +1486,72 @@ impl App {
                     });
                 });
             }
-            // a table: the alt, its size, whether it opens by itself, and its buttons
-            let full = ui.available_width();
-            let (size_w, start_w, end_w) = (336.0, 130.0, 160.0);
-            let name_w = full - size_w - start_w - end_w;
-            let (head, _) = ui.allocate_exact_size(vec2(full, 38.0), Sense::hover());
-            ui.painter().rect_filled(head, 14.0, CARD);
-            for (x, t) in [(14.0, "Alt"), (name_w, "Size"), (name_w + size_w, "Opens By Itself")] {
-                ui.painter().text(egui::pos2(head.left() + x, head.center().y), egui::Align2::LEFT_CENTER, t, egui::FontId::new(12.5, egui::FontFamily::Name("medium".into())), FAINT);
-            }
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for name in &r.accounts {
-                let win = self.wins.iter().find(|w| w.kind == Kind::Rdp(name.clone())).map(|w| w.hwnd);
-                let pic = self.avatars.texture(ui.ctx(), name);
-                let (rect, _) = ui.allocate_exact_size(vec2(full, 72.0), Sense::hover());
-                let mid = rect.center().y;
-                let p = ui.painter().clone();
-                p.hline(rect.x_range(), rect.bottom(), Stroke::new(1.0, LINE));
-                paint_avatar(&p, pic.as_ref(), name, egui::pos2(rect.left() + 34.0, mid), 40.0, win.is_some(), CANVAS);
-                line_at(&p, egui::pos2(rect.left() + 66.0, mid - 10.0), name, semi_font(14.5), TEXT, name_w - 76.0);
-                line_at(&p, egui::pos2(rect.left() + 66.0, mid + 11.0), &format!("{} at {}", if win.is_some() { "Open" } else { "Closed" }, crate::rdp::address(name)), egui::FontId::proportional(12.5), FAINT, name_w - 76.0);
-                let spot = |x: f32, w: f32| egui::Rect::from_min_size(egui::pos2(rect.left() + x, rect.top()), vec2(w, rect.height()));
-                let left = egui::Layout::left_to_right(egui::Align::Center);
-                let mut wd = e.config.rdp_size(name);
-                let cell = &mut ui.new_child(egui::UiBuilder::new().id_salt(("size", name)).max_rect(spot(name_w, size_w)).layout(left));
-                if segmented(cell, egui::Id::unique(("rdp-size", name)), &mut wd, &[((1366, 768), "1366x768"), ((1800, 768), "1800x768"), ((1920, 1080), "1920x1080")]) {
-                    wide = Some((name.clone(), wd));
+            // a table in a card: the alt, its size, whether it opens by itself, and its buttons
+            let note = plural(r.accounts.len(), "alt", "alts");
+            card(ui, "Your Alts", &note, |ui| {
+                let full = ui.available_width();
+                let (size_w, start_w, end_w) = (336.0, 130.0, 160.0);
+                let name_w = full - size_w - start_w - end_w;
+                let (head, _) = ui.allocate_exact_size(vec2(full, 26.0), Sense::hover());
+                for (x, t) in [(0.0, "Alt"), (name_w, "Size"), (name_w + size_w, "Opens By Itself")] {
+                    ui.painter().text(egui::pos2(head.left() + x, head.center().y), egui::Align2::LEFT_CENTER, t, egui::FontId::new(12.5, egui::FontFamily::Name("medium".into())), FAINT);
                 }
-                let mut on = e.config.rdp_startup.contains(name);
-                let knob = egui::Rect::from_min_size(egui::pos2(rect.left() + name_w + size_w, mid - SWITCH.y / 2.0), SWITCH);
-                if switch_at(ui, knob, &format!("Open {name} When I Sign In To Windows"), &mut on) {
-                    startup = Some((name.clone(), on));
-                }
-                let cell = &mut ui.new_child(egui::UiBuilder::new().id_salt(("end", name)).max_rect(spot(name_w + size_w + start_w, end_w)).layout(egui::Layout::right_to_left(egui::Align::Center)));
-                let sure = armed.as_deref() == Some(name.as_str());
-                let ui = cell;
-                more_menu(ui, &format!("More For {name}"), |ui| {
-                    if menu_item(ui, Icon::Open, "Desktop Shortcut").on_hover_text("Puts a shortcut on your desktop that opens this alt with these settings, even without Potato").clicked() {
-                        shortcut = Some(name.clone());
+                ui.spacing_mut().item_spacing.y = 0.0;
+                for name in &r.accounts {
+                    let win = self.wins.iter().find(|w| w.kind == Kind::Rdp(name.clone())).map(|w| w.hwnd);
+                    let pic = self.avatars.texture(ui.ctx(), name);
+                    let (rect, _) = ui.allocate_exact_size(vec2(full, 72.0), Sense::hover());
+                    let mid = rect.center().y;
+                    let p = ui.painter().clone();
+                    p.hline((rect.left() - 18.0)..=(rect.right() + 18.0), rect.top(), Stroke::new(1.0, LINE));
+                    paint_avatar(&p, pic.as_ref(), name, egui::pos2(rect.left() + 18.0, mid), 36.0, win.is_some(), CARD);
+                    line_at(&p, egui::pos2(rect.left() + 48.0, mid - 10.0), name, semi_font(14.5), TEXT, name_w - 58.0);
+                    line_at(&p, egui::pos2(rect.left() + 48.0, mid + 11.0), &format!("{} at {}", if win.is_some() { "Open" } else { "Closed" }, crate::rdp::address(name)), egui::FontId::proportional(12.5), FAINT, name_w - 76.0);
+                    let spot = |x: f32, w: f32| egui::Rect::from_min_size(egui::pos2(rect.left() + x, rect.top()), vec2(w, rect.height()));
+                    let left = egui::Layout::left_to_right(egui::Align::Center);
+                    let mut wd = e.config.rdp_size(name);
+                    let cell = &mut ui.new_child(egui::UiBuilder::new().id_salt(("size", name)).max_rect(spot(name_w, size_w)).layout(left));
+                    if segmented(cell, egui::Id::unique(("rdp-size", name)), &mut wd, &[((1366, 768), "1366x768"), ((1800, 768), "1800x768"), ((1920, 1080), "1920x1080")]) {
+                        wide = Some((name.clone(), wd));
                     }
-                    if menu_item(ui, Icon::Brush, "Tidy Desktop").on_hover_text("Dark mode, a black background, no see-through windows, and a bare taskbar with only File Explorer and your browser. Done in the alt the next time it's open. Hides the taskbar news for the whole PC").clicked() {
-                        tidy = Some(name.clone());
+                    let mut on = e.config.rdp_startup.contains(name);
+                    let knob = egui::Rect::from_min_size(egui::pos2(rect.left() + name_w + size_w, mid - SWITCH.y / 2.0), SWITCH);
+                    if switch_at(ui, knob, &format!("Open {name} When I Sign In To Windows"), &mut on) {
+                        startup = Some((name.clone(), on));
                     }
-                    ui.add_enabled_ui(busy.is_none(), |ui| {
-                        if menu_item(ui, Icon::Delete, "Remove").on_hover_text("Signs the alt out and deletes its Windows account and files, Roblox in it too").clicked() {
-                            remove = Some(name.clone());
+                    let cell = &mut ui.new_child(egui::UiBuilder::new().id_salt(("end", name)).max_rect(spot(name_w + size_w + start_w, end_w)).layout(egui::Layout::right_to_left(egui::Align::Center)));
+                    let sure = armed.as_deref() == Some(name.as_str());
+                    let ui = cell;
+                    more_menu(ui, &format!("More For {name}"), |ui| {
+                        if menu_item(ui, Icon::Open, "Desktop Shortcut").on_hover_text("Puts a shortcut on your desktop that opens this alt with these settings, even without Potato").clicked() {
+                            shortcut = Some(name.clone());
                         }
-                    });
-                });
-                if sure || busy == Some("remove") {
-                    ui.add_enabled_ui(busy.is_none(), |ui| {
-                        if button(ui, None, if sure { "Click Again" } else { "Removing" }, !sure, false).on_hover_text("Click again to remove it").clicked() {
-                            remove = Some(name.clone());
+                        if menu_item(ui, Icon::Brush, "Tidy Desktop").on_hover_text("Dark mode, a black background, no see-through windows, and a bare taskbar with only File Explorer and your browser. Done in the alt the next time it's open. Hides the taskbar news for the whole PC").clicked() {
+                            tidy = Some(name.clone());
                         }
+                        ui.add_enabled_ui(busy.is_none(), |ui| {
+                            if menu_item(ui, Icon::Delete, "Remove").on_hover_text("Signs the alt out and deletes its Windows account and files, Roblox in it too").clicked() {
+                                remove = Some(name.clone());
+                            }
+                        });
                     });
-                } else {
-                    match win {
-                        Some(h) => if action(ui, "Show", false).on_hover_text("Goes to this alt's window").clicked() { show = Some(h); },
-                        None => if primary(ui, "Open").clicked() { open = Some(name.clone()); },
+                    if sure || busy == Some("remove") {
+                        ui.add_enabled_ui(busy.is_none(), |ui| {
+                            if button(ui, None, if sure { "Click Again" } else { "Removing" }, !sure, false).on_hover_text("Click again to remove it").clicked() {
+                                remove = Some(name.clone());
+                            }
+                        });
+                    } else {
+                        match win {
+                            Some(h) => if action(ui, "Show", false).on_hover_text("Goes to this alt's window").clicked() { show = Some(h); },
+                            None => if primary(ui, "Open").clicked() { open = Some(name.clone()); },
+                        }
                     }
                 }
-            }
-            if r.accounts.is_empty() {
-                empty(ui, Icon::Desktop, "No Alts Yet", "Add one above");
-            }
+                if r.accounts.is_empty() {
+                    empty(ui, Icon::Desktop, "No Alts Yet", "Add one above");
+                }
+            });
         }
         if self.rdp_tab == 1 {
             let service = if r.service.is_empty() { "Missing".to_string() } else { r.service.clone() };

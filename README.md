@@ -118,5 +118,5 @@ The settings logic is plain Rust and its tests run on any OS. Off Windows the ap
 
 ## License
 
-MIT. Not affiliated with Roblox Corporation. Poppins and Geist fonts, under the SIL Open Font License. Phosphor icons, under the MIT License
+MIT. Not affiliated with Roblox Corporation. DM Sans and Geist fonts, under the SIL Open Font License. Phosphor icons, under the MIT License
 (`assets/fonts/OFL.txt`).
