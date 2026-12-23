@@ -53,6 +53,28 @@ pub fn apply_flags(paths: &[PathBuf], plan: &Plan) -> io::Result<usize> {
     Ok(todo.len())
 }
 
+/// Take Potato's flags out of these files (the account is off). Only files with a backup, which then goes, so flags
+/// the user adds afterwards are never touched. Returns how many files it cleaned.
+pub fn remove_flags(paths: &[PathBuf]) -> io::Result<usize> {
+    let mut n = 0;
+    for path in paths {
+        let backup = backup_of(path);
+        let Ok(old) = fs::read_to_string(&backup) else { continue };
+        if path.exists() {
+            let Some(text) = tweaks::remove_flags(&fs::read_to_string(path)?, &old) else { continue };
+            set_readonly(path, false);
+            if old.is_empty() && text == "{}" {
+                fs::remove_file(path)?;   // Potato made this file
+            } else {
+                fs::write(path, text)?;
+            }
+        }
+        fs::remove_file(&backup)?;
+        n += 1;
+    }
+    Ok(n)
+}
+
 fn flag_changes(paths: &[PathBuf], plan: &Plan) -> Vec<(PathBuf, String)> {
     paths.iter().filter_map(|path| {
         let json = fs::read_to_string(path).unwrap_or_default();
@@ -267,6 +289,23 @@ mod tests {
         assert_eq!(apply_flags(&files, &plan(false)).unwrap(), 1);   // Potato's flags come back out
         assert_eq!(restore(&files).unwrap(), 1);
         assert!(!files[0].exists());
+    }
+
+    #[test]
+    fn turning_an_account_off_takes_only_potatos_flags_out() {
+        let local = user("off");
+        let files = flag_files(&local);
+        let mine = files.iter().find(|p| p.to_string_lossy().contains("Bloxstrap")).unwrap();
+        fs::create_dir_all(mine.parent().unwrap()).unwrap();
+        fs::write(mine, r#"{"FIntDebugForceMSAASamples": "4", "FFlagMine": "True"}"#).unwrap();
+        apply(&local, &plan(true)).unwrap();
+        assert_eq!(remove_flags(&files).unwrap(), 2);
+        let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(mine).unwrap()).unwrap();
+        assert_eq!(v, serde_json::json!({"FIntDebugForceMSAASamples": "4", "FFlagMine": "True"}));
+        assert!(files.iter().all(|p| p == mine || !p.exists()), "a file Potato made is gone");
+        fs::write(mine, r#"{"FFlagDebugSkyGray": "True"}"#).unwrap();
+        assert_eq!(remove_flags(&files).unwrap(), 0, "flags the user adds later are theirs");
+        assert!(fs::read_to_string(mine).unwrap().contains("FFlagDebugSkyGray"));
     }
 
     #[test]

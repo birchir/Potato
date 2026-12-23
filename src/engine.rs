@@ -243,6 +243,9 @@ impl Engine {
             if !a.on {
                 self.states.remove(&p.sid);
                 files::unlock(&p.local);
+                if files::remove_flags(&files::flag_files(&p.local)).is_err() {
+                    self.note = format!("Couldn't Take The Fast Flags Out For {}", p.name);
+                }
                 continue;
             }
             // written even while Roblox runs (files::apply locks it against Roblox's save on close); a running
@@ -257,9 +260,13 @@ impl Engine {
         // a Roblox installed for every user has one flag file for all of them: Ultra Low if any account on wants it,
         // written only while no client runs (one account's setting can't flip-flop with another's)
         let on: Vec<Account> = self.profiles.iter().map(|p| self.config.account(&p.sid)).filter(|a| a.on).collect();
-        if running.is_empty() && !on.is_empty() {
-            let plan = Plan { ultra_low: on.iter().any(|a| a.plan.ultra_low), ..on[0].plan.clone() };
-            if files::apply_flags(&files::shared_flag_files(), &plan).is_err() {
+        if running.is_empty() {
+            let shared = files::shared_flag_files();
+            let done = match on.first() {
+                Some(a) => files::apply_flags(&shared, &Plan { ultra_low: on.iter().any(|a| a.plan.ultra_low), ..a.plan.clone() }),
+                None => files::remove_flags(&shared),
+            };
+            if done.is_err() {
                 self.note = "Couldn't Change Roblox's Shared Settings".into();
             }
         }

@@ -89,7 +89,8 @@ macros ask for themselves. Leave Even Lower Graphics off on an account a macro r
 - **Even Lower Graphics:** `ClientAppSettings.json` in each Roblox version folder and in Bloxstrap's and Fishstrap's
   `Modifications` folder. Only flags on Roblox's
   [allowlist](https://devforum.roblox.com/t/allowlist-for-local-client-configuration-via-fast-flags/3966569),
-  since Roblox ignores the rest. Your own flags stay. Roblox no longer accepts the old render-resolution flags, so
+  since Roblox ignores the rest. Your own flags stay. Turning it off, or turning Potato off for the account, takes
+  Potato's flags out again; a Roblox that's already open drops them the next time it starts. Roblox no longer accepts the old render-resolution flags, so
   Even Lower Graphics can't make the game pixelated.
 - **RDP logins:** Windows only lets a program move windows, play with audio and take screenshots in its own login. So
   Potato keeps a copy in `C:\Program Files\Potato` and adds itself to Windows' startup programs (you can see it and turn

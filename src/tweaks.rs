@@ -78,6 +78,25 @@ pub const ULTRA_LOW_FLAGS: [(&str, &str); 12] = [
     ("DFFlagDebugPauseVoxelizer", "True"),             // stops lighting updates: less CPU, lighting can look frozen
 ];
 
+/// A flag older versions of Potato turned on, so it still has to come out.
+const OLD_FLAG: (&str, &str) = ("DFFlagDisableDPIScale", "True");
+
+/// ClientAppSettings.json with Potato's flags taken out and the user's own values from the backup put back.
+/// None when it isn't a JSON object.
+pub fn remove_flags(json: &str, backup: &str) -> Option<String> {
+    let mut flags: Map<String, Value> = serde_json::from_str(json).ok()?;
+    let before: Map<String, Value> = serde_json::from_str(backup).unwrap_or_default();
+    for (k, v) in ULTRA_LOW_FLAGS.into_iter().chain([OLD_FLAG]) {
+        if flags.get(k).is_some_and(|now| now == v) {
+            flags.remove(k);
+        }
+        if let (false, Some(old)) = (flags.contains_key(k), before.get(k)) {
+            flags.insert(k.into(), old.clone());
+        }
+    }
+    Some(serde_json::to_string_pretty(&Value::Object(flags)).unwrap())
+}
+
 /// ClientAppSettings.json with Potato's flags added (Ultra Low on) or taken out (off). Every other flag
 /// the user or a launcher put there stays. A file that isn't a JSON object is left alone (None).
 pub fn apply_flags(json: &str, plan: &Plan) -> Option<String> {
