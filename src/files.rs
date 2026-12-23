@@ -53,23 +53,34 @@ pub fn apply_flags(paths: &[PathBuf], plan: &Plan) -> io::Result<usize> {
     Ok(todo.len())
 }
 
-/// Take Potato's flags out of these files (the account is off). Only files with a backup, which then goes, so flags
-/// the user adds afterwards are never touched. Returns how many files it cleaned.
-pub fn remove_flags(paths: &[PathBuf]) -> io::Result<usize> {
+/// Take Potato's flags out of these files (the account is off). `just_off`: it was turned off right now, so they come
+/// out of every file. After that only files with a backup, which then goes, so flags the user adds later are never
+/// touched. Returns how many files it cleaned.
+pub fn remove_flags(paths: &[PathBuf], just_off: bool) -> io::Result<usize> {
     let mut n = 0;
     for path in paths {
         let backup = backup_of(path);
-        let Ok(old) = fs::read_to_string(&backup) else { continue };
+        let old = fs::read_to_string(&backup).ok();
+        if old.is_none() && !just_off {
+            continue;
+        }
         if path.exists() {
-            let Some(text) = tweaks::remove_flags(&fs::read_to_string(path)?, &old) else { continue };
+            let json = fs::read_to_string(path)?;
+            let before = old.as_deref().unwrap_or("");
+            let Some(text) = tweaks::remove_flags(&json, before) else { continue };
+            if old.is_none() && serde_json::from_str::<serde_json::Value>(&json).ok() == serde_json::from_str(&text).ok() {
+                continue;   // nothing of Potato's in it
+            }
             set_readonly(path, false);
-            if old.is_empty() && text == "{}" {
-                fs::remove_file(path)?;   // Potato made this file
+            if before.is_empty() && text == "{}" {
+                fs::remove_file(path)?;   // only Potato's flags were in it
             } else {
                 fs::write(path, text)?;
             }
         }
-        fs::remove_file(&backup)?;
+        if old.is_some() {
+            fs::remove_file(&backup)?;
+        }
         n += 1;
     }
     Ok(n)
@@ -299,13 +310,31 @@ mod tests {
         fs::create_dir_all(mine.parent().unwrap()).unwrap();
         fs::write(mine, r#"{"FIntDebugForceMSAASamples": "4", "FFlagMine": "True"}"#).unwrap();
         apply(&local, &plan(true)).unwrap();
-        assert_eq!(remove_flags(&files).unwrap(), 2);
+        assert_eq!(remove_flags(&files, false).unwrap(), 2);
         let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(mine).unwrap()).unwrap();
         assert_eq!(v, serde_json::json!({"FIntDebugForceMSAASamples": "4", "FFlagMine": "True"}));
         assert!(files.iter().all(|p| p == mine || !p.exists()), "a file Potato made is gone");
         fs::write(mine, r#"{"FFlagDebugSkyGray": "True"}"#).unwrap();
-        assert_eq!(remove_flags(&files).unwrap(), 0, "flags the user adds later are theirs");
+        assert_eq!(remove_flags(&files, false).unwrap(), 0, "flags the user adds later are theirs");
         assert!(fs::read_to_string(mine).unwrap().contains("FFlagDebugSkyGray"));
+    }
+
+    #[test]
+    fn turning_off_works_without_a_clean_backup() {
+        let local = user("off-no-backup");
+        let files = flag_files(&local);
+        let grey = r#"{"FFlagDebugSkyGray": "True", "FFlagMine": "True"}"#;
+        for f in &files {
+            fs::create_dir_all(f.parent().unwrap()).unwrap();
+            fs::write(f, grey).unwrap();
+        }
+        fs::write(backup_of(&files[0]), grey).unwrap();   // Potato's flag got into one backup; the other file has none
+        assert_eq!(remove_flags(&files, true).unwrap(), 2);
+        for f in &files {
+            let v: serde_json::Value = serde_json::from_str(&fs::read_to_string(f).unwrap()).unwrap();
+            assert_eq!(v, serde_json::json!({"FFlagMine": "True"}));
+        }
+        assert_eq!(remove_flags(&files, true).unwrap(), 0, "nothing left to take out");
     }
 
     #[test]

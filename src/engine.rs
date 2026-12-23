@@ -238,12 +238,14 @@ impl Engine {
         self.profiles = system::profiles();
         self.find_roblox_ids();
         let running: HashSet<&str> = self.clients.iter().map(|c| c.sid.as_str()).collect();
+        let mut turned_off = false;
         for p in &self.profiles {
             let a = self.config.account(&p.sid);
             if !a.on {
-                self.states.remove(&p.sid);
+                let just_off = self.states.remove(&p.sid).is_some();
+                turned_off |= just_off;
                 files::unlock(&p.local);
-                if files::remove_flags(&files::flag_files(&p.local)).is_err() {
+                if files::remove_flags(&files::flag_files(&p.local), just_off).is_err() {
                     self.note = format!("Couldn't Take The Fast Flags Out For {}", p.name);
                 }
                 continue;
@@ -257,18 +259,16 @@ impl Engine {
             };
             self.states.insert(p.sid.clone(), state);
         }
-        // a Roblox installed for every user has one flag file for all of them: Ultra Low if any account on wants it,
-        // written only while no client runs (one account's setting can't flip-flop with another's)
+        // a Roblox installed for every user has one flag file for all of them: Ultra Low if any account on wants it.
+        // Written while Roblox runs too: with alts always open, waiting for all of them to close kept the flags in for good
         let on: Vec<Account> = self.profiles.iter().map(|p| self.config.account(&p.sid)).filter(|a| a.on).collect();
-        if running.is_empty() {
-            let shared = files::shared_flag_files();
-            let done = match on.first() {
-                Some(a) => files::apply_flags(&shared, &Plan { ultra_low: on.iter().any(|a| a.plan.ultra_low), ..a.plan.clone() }),
-                None => files::remove_flags(&shared),
-            };
-            if done.is_err() {
-                self.note = "Couldn't Change Roblox's Shared Settings".into();
-            }
+        let shared = files::shared_flag_files();
+        let done = match on.first() {
+            Some(a) => files::apply_flags(&shared, &Plan { ultra_low: on.iter().any(|a| a.plan.ultra_low), ..a.plan.clone() }),
+            None => files::remove_flags(&shared, turned_off),
+        };
+        if done.is_err() {
+            self.note = "Couldn't Change Roblox's Shared Settings".into();
         }
         self.measure_cpu();
         let at = self.history_start.elapsed().as_secs();

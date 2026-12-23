@@ -81,7 +81,8 @@ pub const ULTRA_LOW_FLAGS: [(&str, &str); 12] = [
 /// A flag older versions of Potato turned on, so it still has to come out.
 const OLD_FLAG: (&str, &str) = ("DFFlagDisableDPIScale", "True");
 
-/// ClientAppSettings.json with Potato's flags taken out and the user's own values from the backup put back.
+/// ClientAppSettings.json with Potato's flags taken out and the user's own values from the backup put back. A backup
+/// value that is the same as Potato's stays out: a launcher can save Potato's flags as its own, and they'd never leave.
 /// None when it isn't a JSON object.
 pub fn remove_flags(json: &str, backup: &str) -> Option<String> {
     let mut flags: Map<String, Value> = serde_json::from_str(json).ok()?;
@@ -90,7 +91,7 @@ pub fn remove_flags(json: &str, backup: &str) -> Option<String> {
         if flags.get(k).is_some_and(|now| now == v) {
             flags.remove(k);
         }
-        if let (false, Some(old)) = (flags.contains_key(k), before.get(k)) {
+        if let (false, Some(old)) = (flags.contains_key(k), before.get(k).filter(|old| *old != v)) {
             flags.insert(k.into(), old.clone());
         }
     }
