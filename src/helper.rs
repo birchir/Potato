@@ -77,7 +77,7 @@ pub fn run() {
     let mut m = Maximizer::default();
     let mut jobs = SessionJobs::default();
     crate::rdp::open_startup(&me);   // this login just started: open the alts picked for it
-    loop {
+    while !crate::system::app_open_here() {   // the app does all of this for its own login, so there's only one Potato in it
         let config = std::fs::read_to_string(crate::engine::config_path()).map(|t| crate::config::Config::from_json(&t)).unwrap_or_default();
         let a = config.account(&me);
         if a.on && a.plan.maximized {

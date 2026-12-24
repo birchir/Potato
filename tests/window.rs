@@ -105,7 +105,7 @@ fn draw_the_window() {
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "Accounts").click();
     h.run_steps(4);
     save(&mut h, "accounts");
-    h.get_all_by_label("Shedletsky").next().expect("Shedletsky row").click();
+    h.get_by_label("Shedletsky, on Jay").click();
     h.run_steps(6);
     save(&mut h, "roblox-account");
     // its own CPU settings are saved under its Roblox id, apart from Jay's
@@ -201,7 +201,11 @@ fn click_and_type_everywhere() {
     // Accounts: open Alt1's card, pick a preset, then type an FPS cap over it
     h.get_by_role_and_label(Role::Tab, "Accounts").click();
     steps(&mut h, 4);
-    assert!(h.query_by_label("Roblox Account: builderman").is_some(), "each account shows its Roblox username");
+    // every open Roblox sits in its own Windows user's box: under that user's name, above the next one's
+    let top = |h: &Harness<'static, potato::app::App>, name: &str| h.get_by_role_and_label(Role::Button, name).rect().top();
+    for (roblox, user, next) in [("Shedletsky, on Jay", "Jay", "Roblox"), ("FFJosh, on Jay", "Jay", "Roblox"), ("builderman, on Main", "Main", "Alt1"), ("John Doe, on Alt1", "Alt1", "Alt2")] {
+        assert!(top(&h, user) < top(&h, roblox) && top(&h, roblox) < top(&h, next), "{roblox} belongs inside {user}'s box");
+    }
     // a row's switch turns Potato off and on for that account without leaving the list
     for want in [false, true] {
         h.get_by_role_and_label(Role::Switch, "Potato Runs Alt2").click();
@@ -253,6 +257,7 @@ fn click_and_type_everywhere() {
     assert!(!potato::power::read().high_performance, "its switch puts the power plan back");
     h.get_by_role_and_label(Role::Switch, "Turn Off CPU Boost").click();
     steps(&mut h, 30);
+    assert!(h.query_all_by_label("Lowers Performance").count() >= 2, "CPU Boost and the RDP cores say they lower performance");
     assert!(potato::power::read().boost_off, "the ones that can lower performance still have their own switch");
     save(&mut h, "performance-optimize");
     h.get_by_role_and_label(Role::Tab, "Windows").click();
@@ -264,6 +269,9 @@ fn click_and_type_everywhere() {
     save(&mut h, "performance-windows");
     h.get_by_role_and_label(Role::Tab, "Fine Tune").click();
     steps(&mut h, 4);
+    assert!(h.query_all_by_label("Lowers Performance").count() >= 3, "each setting that slows Roblox down says so");
+    h.get_by_label("Cores For RDPs And Macros").scroll_to_me();
+    steps(&mut h, 20);
     h.get_by_label("Cores For RDPs And Macros").click();
     steps(&mut h, 4);
     h.get_by_label("Last 3 Cores").click();

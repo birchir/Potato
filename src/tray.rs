@@ -1,4 +1,4 @@
-//! The tray icon next to the clock. Closing the window only hides it; Potato keeps working (engine.rs) until
+//! The tray icon next to the clock. Closing the window only minimizes it; Potato keeps working (engine.rs) until
 //! Quit Potato in the tray menu.
 
 use std::sync::atomic::{AtomicIsize, Ordering};
@@ -9,7 +9,7 @@ use eframe::egui;
 use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::WindowsAndMessaging::{SW_HIDE, SW_SHOW, SetForegroundWindow, ShowWindow};
+use windows::Win32::UI::WindowsAndMessaging::{IsIconic, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindow};
 
 use crate::engine::Engine;
 
@@ -86,15 +86,15 @@ pub fn create(hwnd: isize, ctx: egui::Context, engine: Arc<Mutex<Engine>>) -> Op
 pub fn show(hwnd: isize, ctx: &egui::Context) {
     unsafe {
         let h = HWND(hwnd as *mut _);
-        let _ = ShowWindow(h, SW_SHOW);
+        let _ = ShowWindow(h, if IsIconic(h).as_bool() { SW_RESTORE } else { SW_SHOW });
         let _ = SetForegroundWindow(h);
     }
     ctx.request_repaint();
 }
 
-pub fn hide(hwnd: isize) {
+pub fn minimize(hwnd: isize) {
     unsafe {
-        let _ = ShowWindow(HWND(hwnd as *mut _), SW_HIDE);
+        let _ = ShowWindow(HWND(hwnd as *mut _), SW_MINIMIZE);
     }
 }
 

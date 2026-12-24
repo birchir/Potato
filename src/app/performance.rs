@@ -19,8 +19,8 @@ impl App {
         ];
         // not part of Optimize Now: they help some PCs and slow others down
         let slower = [
-            (e.config.helper_cores > 0, Icon::Chip, "Separate CPU Cores For RDPs", "RDPs and macros get the last 2 cores, so Roblox has 2 fewer. Good with lots of alts open", Fix::HelperCores),
-            (p.boost_off, Icon::Cool, "Turn Off CPU Boost", "Your CPU runs cooler but slower. Good if your PC overheats", Fix::Power(Item::BoostOff)),
+            (e.config.helper_cores > 0, Icon::Chip, "Separate CPU Cores For RDPs", "Lowers Performance: RDPs and macros get the last 2 cores, so Roblox has 2 fewer. Good with lots of alts open", Fix::HelperCores),
+            (p.boost_off, Icon::Cool, "Turn Off CPU Boost", "Lowers Performance: Your whole PC runs slower to stay cooler. Only turn it on if your PC overheats", Fix::Power(Item::BoostOff)),
         ];
         let done = items.iter().filter(|i| i.0).count();
         let mut run: Vec<(&Fix, bool)> = Vec::new();
@@ -77,6 +77,13 @@ impl App {
             }
             None => "Frees the RAM Roblox isn't using right now".into(),
         };
+        let trim_note = trim_note + &match (e.config.trim_minutes as u64 * 60).checked_sub(e.last_trim.elapsed().as_secs()) {
+            _ if e.config.trim_minutes == 0 => String::new(),
+            _ if e.trim_left > 0 => format!(". Windows blocked {} Roblox, trying again", e.trim_left),
+            _ if e.clients.is_empty() => ". Starts when Roblox is open".into(),
+            Some(s) if s >= 60 => format!(". Next in {} min", s.div_ceil(60)),
+            _ => ". Next in under a minute".into(),
+        };
         let off_or = |n: u32, f: &dyn Fn(u32) -> String| if n == 0 { "Off".to_string() } else { f(n) };
         let c = &mut e.config;
         let shutdown_text = &mut self.shutdown_text;
@@ -117,11 +124,11 @@ impl App {
         });
         card(ui, SLOWER, &format!("Limits what Roblox can use. This PC has {cores} CPU cores"), |ui| {
             let list: Vec<(u32, String)> = [0, 1, 2, 3, 4, 6, 8].into_iter().filter(|n| *n <= cores).map(|n| (n, off_or(n, &|n| format!("{n} Each")))).collect();
-            row(ui, Icon::Chip, "Cores For Each Roblox", "Each Roblox only runs on its own cores, so many can play without fighting over them", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
+            row(ui, Icon::Chip, "Cores For Each Roblox", "Lowers Performance: Each Roblox can only use this many cores. Good with lots of Robloxes open, bad with one", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
             let list: Vec<(u32, String)> = [0, 2, 3].into_iter().filter(|n| *n < cores).map(|n| (n, off_or(n, &|n| format!("Last {n} Cores")))).collect();
-            row(ui, Icon::Desktop, "Cores For RDPs And Macros", "RDPs and AutoHotkey run here, and Roblox stays off them",
+            row(ui, Icon::Desktop, "Cores For RDPs And Macros", "Lowers Performance: Roblox can't use these cores. They're kept for RDPs and AutoHotkey",
                 |ui, id| { dropdown(ui, "helper-cores", id, &mut c.helper_cores, &list); });
-            row(ui, Icon::Upload, "Limit Roblox's Upload Speed", "For slow internet. Too low makes Roblox lag. Empty for no limit", |ui, id| {
+            row(ui, Icon::Upload, "Limit Roblox's Upload Speed", "Lowers Performance: Too low makes Roblox lag. Only for slow internet. Empty for no limit", |ui, id| {
                 number_box(ui, id, &mut c.upload_kbps, 1_000_000, "kbit/s", "None");
             });
         });

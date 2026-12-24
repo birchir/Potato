@@ -1,4 +1,4 @@
-//! Everything Potato does, on its own thread, so it keeps working while the window is in the tray. The window
+//! Everything Potato does, on its own thread, so it keeps working while the window is minimized. The window
 //! (app.rs) only shows this state and changes the settings.
 
 use std::collections::{HashMap, HashSet};
@@ -122,6 +122,11 @@ pub struct Engine {
     pub last_trim: Instant,
     /// what the latest trim freed (None until one runs)
     pub last_trim_freed: Option<u64>,
+    /// clients freed so far in the timer's current round, and how much that freed
+    trim_done: HashSet<u32>,
+    trim_round_freed: u64,
+    /// Robloxes the timer couldn't free the last time it tried
+    pub trim_left: usize,
     last_clean: Instant,
     last_restart: Instant,
 }
@@ -181,6 +186,9 @@ impl Engine {
             last_tick: None,
             last_trim: Instant::now(),
             last_trim_freed: None,
+            trim_done: HashSet::new(),
+            trim_round_freed: 0,
+            trim_left: 0,
             last_clean: Instant::now(),
             last_restart: Instant::now(),
         }
@@ -237,6 +245,7 @@ impl Engine {
         self.last_tick = Some(Instant::now());
         self.clients = system::clients();
         self.memory = system::memory();
+        self.trim_on_time();   // before the slower jobs below, which could hold it up
         // looked up again every tick: an alt's Roblox folder only appears after its first Roblox, often after Potato started
         self.profiles = system::profiles();
         self.find_roblox_ids();
@@ -301,10 +310,6 @@ impl Engine {
         let hours = self.config.restart_hours;
         if hours > 0 && self.last_restart.elapsed() >= Duration::from_secs(hours as u64 * 3600) {
             self.restart_clients();
-        }
-        let minutes = self.config.trim_minutes;
-        if minutes > 0 && self.last_trim.elapsed() >= Duration::from_secs(minutes as u64 * 60) {
-            self.trim_all(false);
         }
         let (used, total) = self.memory;
         if self.config.clean_above > 0 && total > 0 && used * 100 / total >= self.config.clean_above as u64
@@ -630,10 +635,43 @@ impl Engine {
     }
 
     fn trim_clients(&mut self) -> (usize, u64) {
-        self.last_trim = Instant::now();
         let (n, freed) = self.trim_where(|_| true);
-        self.last_trim_freed = Some(freed);
+        if n > 0 && n == self.clients.len() {   // a miss leaves the timer running
+            self.trim_ended(freed);
+        }
         (n, freed)
+    }
+
+    fn trim_ended(&mut self, freed: u64) {
+        self.last_trim = Instant::now();
+        self.last_trim_freed = Some(freed);
+        self.trim_done.clear();
+        self.trim_round_freed = 0;
+        self.trim_left = 0;
+    }
+
+    /// Free Roblox RAM Every X Minutes.
+    fn trim_on_time(&mut self) {
+        let every = Duration::from_secs(self.config.trim_minutes as u64 * 60);
+        let Some(overdue) = self.last_trim.elapsed().checked_sub(every).filter(|_| !every.is_zero()) else { return };
+        // a Roblox still loading is left alone for its first minute
+        let ready: Vec<u32> = self.clients.iter().filter(|c| system_time_now().saturating_sub(c.started) >= 60 * 10_000_000).map(|c| c.pid).collect();
+        let before: HashMap<u32, u64> = self.clients.iter().map(|c| (c.pid, c.ram)).collect();
+        let had = self.trim_done.len();
+        let ended = config::trim_round(&ready, &mut self.trim_done, overdue, system::trim);
+        self.trim_left = ready.iter().filter(|pid| !self.trim_done.contains(pid)).count();
+        if self.trim_done.len() > had {
+            self.clients = system::clients();
+            let freed: u64 = self.clients.iter().map(|c| before.get(&c.pid).map_or(0, |b| b.saturating_sub(c.ram))).sum();
+            self.freed += freed;
+            self.trim_round_freed += freed;
+        }
+        if let Some(left) = ended {
+            let (n, freed) = (self.trim_done.len(), self.trim_round_freed);
+            self.trim_ended(freed);
+            self.trim_left = left;
+            self.tell(false, freed, format!("Freed {} From {n} Roblox", gb(freed)));
+        }
     }
 
     /// Trim the clients running as one Windows user (a tile on the Overview).
@@ -648,10 +686,11 @@ impl Engine {
     }
 
     fn trim_where(&mut self, pick: impl Fn(&Client) -> bool) -> (usize, u64) {
-        let before: u64 = self.clients.iter().map(|c| c.ram).sum();
+        let before: HashMap<u32, u64> = self.clients.iter().filter(|c| pick(c)).map(|c| (c.pid, c.ram)).collect();
         let n = self.clients.iter().filter(|c| pick(c) && system::trim(c.pid)).count();
         self.clients = system::clients();
-        let freed = before.saturating_sub(self.clients.iter().map(|c| c.ram).sum());
+        // each Roblox by itself: one growing meanwhile doesn't hide what another gave back
+        let freed = self.clients.iter().map(|c| before.get(&c.pid).map_or(0, |b| b.saturating_sub(c.ram))).sum();
         self.freed += freed;
         (n, freed)
     }

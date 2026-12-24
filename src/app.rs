@@ -1,5 +1,5 @@
 //! The window: a side menu on the left (the pages, every account and the PC's numbers) and the page. The look lives in
-//! widgets.rs; all the work happens in engine.rs. Closing the window hides it to the tray.
+//! widgets.rs; all the work happens in engine.rs. Closing the window minimizes it.
 
 use std::collections::HashMap;
 use std::sync::atomic::Ordering;
@@ -202,12 +202,17 @@ fn window_handle(_: &eframe::CreationContext) -> Option<isize> {
 }
 
 impl eframe::App for App {
-    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
-        #[cfg(windows)]
-        if let Some(h) = self.hwnd && ui.ctx().input(|i| i.viewport().close_requested()) {
-            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            crate::tray::hide(h);   // keeps working in the tray; Quit Potato is in the tray menu
+    /// Closing the window minimizes it to the taskbar and Potato keeps working; Quit Potato really closes it. This
+    /// can't be in `ui`: a minimized window only gets `logic`, so closing one from the taskbar quit Potato.
+    #[cfg(windows)]
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(h) = self.hwnd && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            crate::tray::minimize(h);
         }
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let engine = self.engine.clone();
         let mut e = engine.lock().unwrap();
         let before = e.config.clone();
@@ -354,14 +359,13 @@ impl App {
         }
         if !slim && !e.profiles.is_empty() {
             line(ui);
-            side_title(ui, "Accounts");
+            side_title(ui, "Windows Users");
             let fits = ((inner.bottom() - 64.0 - ui.cursor().top()) / 34.0).max(0.0) as usize;
             for p in e.profiles.iter().take(fits) {
-                let pic = self.avatars.texture(ui.ctx(), &p.name);
                 let mine = e.clients.iter().filter(|c| c.sid == p.sid);
                 let (open, ram) = mine.fold((0, 0), |(n, r), c| (n + 1, r + c.ram));
                 let value = if open > 0 { gb(ram) } else { "Closed".into() };
-                if side_account(ui, pic.as_ref(), &p.name, &value, open > 0, self.page == Page::Account(p.sid.clone())).clicked() {
+                if side_account(ui, None, &p.name, &value, open > 0, self.page == Page::Account(p.sid.clone())).clicked() {
                     self.page = Page::Account(p.sid.clone());
                 }
             }
@@ -537,11 +541,11 @@ fn slower_title(ui: &mut Ui) {
 }
 
 fn cpu_rows(ui: &mut Ui, a: &mut crate::config::Account) {
-    row(ui, Icon::Trend, "Priority", "Lower and Low let the rest of your PC go first", |ui, id| {
+    row(ui, Icon::Trend, "Priority", "Lowers Performance: Lower and Low make Roblox wait for the rest of your PC", |ui, id| {
         segmented(ui, id, &mut a.priority, &Priority::ALL.map(|p| (p, p.label())));
     });
-    row(ui, Icon::Chip, "Max CPU", "Of the whole PC. Empty for no limit", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
-    switch_row(ui, Icon::Leaf, "Efficiency Mode", "Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
+    row(ui, Icon::Chip, "Max CPU", "Lowers Performance: The most of your PC's CPU Roblox can use. Empty for no limit", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
+    switch_row(ui, Icon::Leaf, "Efficiency Mode", "Lowers Performance: Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
 }
 
 /// What a page says when it has nothing to list.

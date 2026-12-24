@@ -57,7 +57,7 @@ impl App {
             row(ui, Icon::Undo, "Undo Everything Potato Changed", "Puts every Roblox file back the way it was and turns Potato off on every account", |ui, id| {
                 restore = action(ui, "Undo All", false).labelled_by(id).clicked();
             });
-            row(ui, Icon::Exit, "Quit Potato", "Closing the window keeps Potato running in the tray", |ui, id| {
+            row(ui, Icon::Exit, "Quit Potato", "Closing the window only minimizes it, so Potato keeps working", |ui, id| {
                 if action(ui, "Quit", false).labelled_by(id).clicked() {
                     #[cfg(windows)]
                     crate::tray::quit();

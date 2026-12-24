@@ -41,6 +41,8 @@ pub const ACCENT: Color32 = Color32::from_rgb(243, 242, 238);
 /// good: running
 pub const LIVE: Color32 = Color32::from_rgb(80, 189, 134);
 pub const BAD: Color32 = Color32::from_rgb(229, 72, 77);
+/// BAD for small words on its own faint fill
+pub const BAD_TEXT: Color32 = Color32::from_rgb(255, 138, 141);
 /// a card's corners
 pub const ROUND: u8 = 16;
 /// buttons, boxes and dropdowns
@@ -495,6 +497,9 @@ pub fn lead_icon(ui: &mut Ui, kind: Icon, size: f32) {
     icon(ui.painter(), kind, r.center(), size, if ui.is_enabled() { FAINT } else { OFF });
 }
 
+/// Starts the note of a setting that makes Roblox or the PC slower: it shows as a red tag beside the setting's name.
+pub const LOWERS: &str = "Lowers Performance: ";
+
 /// The left of a setting: its icon, then its label over its note. `room` is kept clear for the control, so the note
 /// wraps instead of running under it. Returns the label's id.
 fn words(ui: &mut Ui, kind: Icon, label: &str, note: &str, room: f32) -> egui::Id {
@@ -503,7 +508,22 @@ fn words(ui: &mut Ui, kind: Icon, label: &str, note: &str, room: f32) -> egui::I
     ui.vertical(|ui| {
         ui.set_max_width((ui.available_width() - room).max(120.0));
         ui.spacing_mut().item_spacing.y = 0.0;
-        let id = ui.label(RichText::new(label).size(13.5).family(FontFamily::Name("semi".into())).color(TEXT)).id;
+        let slows = note.strip_prefix(LOWERS);
+        let title = |ui: &mut Ui| ui.label(RichText::new(label).size(13.5).family(FontFamily::Name("semi".into())).color(TEXT)).id;
+        let id = if slows.is_none() { title(ui) } else {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 8.0;
+                let id = title(ui);
+                let word = LOWERS.trim_end_matches(": ");
+                let g = ui.painter().layout_no_wrap(word.into(), mono(11.0), BAD_TEXT);
+                let (r, tag) = ui.allocate_exact_size(g.size() + vec2(12.0, 2.0), Sense::hover());
+                tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, word));
+                ui.painter().rect_filled(r, 5.0, BAD.gamma_multiply(0.16));
+                ui.painter().galley(r.min + vec2(6.0, 1.0), g, BAD_TEXT);
+                id
+            }).inner
+        };
+        let note = slows.unwrap_or(note);
         if !note.is_empty() {
             ui.label(small(note));
         }

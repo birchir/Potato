@@ -1,148 +1,113 @@
-"""Draws assets/field.png, the picture behind every page's title: a potato powering a PC with four Robloxes open, in digits.
+"""Draws assets/field.png, the picture behind every page's title: a potato in the clouds, lit in 3D and drawn in digits.
 Needs numpy, Pillow and a bold Geist Mono: python scripts/field.py GeistMono-Bold.ttf, then move field.png into assets."""
-import sys
-import numpy as np
+import sys, numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
-
-W, H, K = 1800, 640, 2          # the page's own size, and how much bigger it's drawn first
-CELL, RAMP = 8, '.:1742053689$'
-PAGE = '#07080c'
-rgb = lambda h: np.array([int(h[i:i + 2], 16) for i in (1, 3, 5)], float)
-yy, xx = np.mgrid[0:H * K, 0:W * K] / K
-
-
-def ramp(t, stops):
-    t = np.clip(t, 0, 1)
-    return np.stack([np.interp(t, [s for s, _ in stops], [rgb(c)[k] for _, c in stops]) for k in range(3)], -1)
-
-
-def shape(img, pts, color):
-    d = ImageDraw.Draw(img)
-    d.polygon([(x * K, y * K) for x, y in pts], fill=color)
-
-
-def cloud(img, top, low, puffs):
-    """Round puffs in one color that gets darker towards the bottom."""
-    m = Image.new('L', img.size, 0)
-    d = ImageDraw.Draw(m)
-    for x, y, r in puffs:
-        d.ellipse([(x - r) * K, (y - r) * K, (x + r) * K, (y + r) * K], fill=255)
-    y0, y1 = min(y - r for _, y, r in puffs), max(y for _, y, _ in puffs)
-    img.paste(Image.fromarray(ramp((yy - y0) / (y1 - y0), [(0, top), (1, low)]).astype('uint8')), mask=m)
-
-
-def warp(img, art, quad):
-    """Puts the flat picture `art` on the four corners `quad`."""
-    w, h = art.size
-    a, b = [], []
-    for (x, y), (u, v) in zip([(x * K, y * K) for x, y in quad], [(0, 0), (w, 0), (w, h), (0, h)]):
-        a += [[x, y, 1, 0, 0, 0, -u * x, -u * y], [0, 0, 0, x, y, 1, -v * x, -v * y]]
-        b += [u, v]
-    c = np.linalg.solve(np.array(a, float), np.array(b, float))
-    flat = art.transform(img.size, Image.PERSPECTIVE, c, Image.BICUBIC)
-    img.paste(flat, mask=flat.getchannel('A'))
-
-
-def front():
-    """The PC's front: a white shell, and four games on its screen."""
-    im = Image.new('RGBA', (800, 660), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    d.rounded_rectangle([0, 0, 799, 659], 46, fill='#f3f1ec')
-    d.rounded_rectangle([50, 48, 750, 540], 40, fill='#b9b2b6')
-    d.rounded_rectangle([64, 62, 736, 528], 34, fill='#0a1024')
-    for i, (sky, sun, hill, near, shirt) in enumerate([('#3b82f6', '#f6f4ef', '#34d399', '#15803d', '#f6f4ef'), ('#fb923c', '#fde68a', '#b45309', '#7c2d12', '#1e3a8a'),
-                                                 ('#a78bfa', '#f6f4ef', '#6d28d9', '#4c1d95', '#f472b6'), ('#38bdf8', '#fef3c7', '#fbbf24', '#d97706', '#f6f4ef')]):
-        t = Image.new('RGBA', (306, 202), sky)
-        g = ImageDraw.Draw(t)
-        g.ellipse([212, 24, 268, 80], fill=sun)
-        g.polygon([(0, 202), (0, 120), (90, 84), (190, 134), (306, 100), (306, 202)], fill=hill)
-        g.rectangle([0, 164, 306, 202], fill=near)
-        g.rectangle([98, 60, 152, 112], fill='#fde2b8')      # the player, blocks like in Roblox
-        g.rectangle([74, 116, 176, 202], fill=shirt)
-        x, y = 86 + (i % 2) * 322, 84 + (i // 2) * 218
-        m = Image.new('L', t.size, 0)
-        ImageDraw.Draw(m).rounded_rectangle([0, 0, 305, 201], 18, fill=255)
-        im.paste(t, (x, y), m)
-    d.rounded_rectangle([60, 580, 200, 604], 12, fill='#b9b2b6')
-    d.ellipse([690, 570, 734, 614], fill='#4ade80')
-    return im
-
-
-def potato(img, cx, cy, a, b, tilt):
-    """A lumpy egg cut into flat faces, lit from the top left."""
-    r = np.random.default_rng(7)
-    c, s = np.cos(tilt), np.sin(tilt)
-    u, v = ((xx - cx) * c + (yy - cy) * s) / a, (-(xx - cx) * s + (yy - cy) * c) / b
-    th = np.arctan2(v, u)
-    q = np.hypot(u, v) / (1 + .05 * np.cos(2 * th + .5) + .045 * np.cos(3 * th + 2.0) + .02 * np.cos(5 * th))
-    inside = q < 1
-    # flat faces: every spot takes the light of the nearest of these points
-    pts = [(ang + r.uniform(-.2, .2), rad) for rad, n in [(0, 1), (.42, 6), (.8, 11)] for ang in np.linspace(0, 2 * np.pi, n, endpoint=False)]
-    pu, pv = np.array([rad * np.cos(g) for g, rad in pts]), np.array([rad * np.sin(g) for g, rad in pts])
-    face = np.argmin(np.stack([(u - x) ** 2 + (v - y) ** 2 for x, y in zip(pu, pv)]), 0)
-    nx, ny = pu * c - pv * s, pu * s + pv * c
-    lit = np.clip(-nx * .62 - ny * .74 + np.sqrt(np.clip(1 - nx ** 2 - ny ** 2, 0, 1)) * .34, 0, 1)
-    tone = ramp(.16 + .84 * lit / lit.max(), [(0, '#7a4a26'), (.35, '#ad7539'), (.65, '#dca45e'), (1, '#f0cb8e')])[face]
-    for x, y, e in [(-.62, -.02, .1), (-.2, -.42, .085), (.02, .12, .12), (.62, -.12, .1), (.34, .5, .1), (-.34, .52, .08), (.42, -.5, .07)]:
-        tone = np.where((((u - x) / e) ** 2 + ((v - y) / (e * .7)) ** 2 < 1)[..., None], rgb('#3d2110'), tone)
-    out = np.where(inside[..., None], tone, np.asarray(img).astype(float))
-    return Image.fromarray(out.astype('uint8'))
-
-
-def wire(img, pts, color, w):
-    """A smooth cable through four control points."""
-    t = np.linspace(0, 1, 160)[:, None]
-    p0, p1, p2, p3 = (np.array(p, float) for p in pts)
-    line = (1 - t) ** 3 * p0 + 3 * (1 - t) ** 2 * t * p1 + 3 * (1 - t) * t ** 2 * p2 + t ** 3 * p3
-    d = ImageDraw.Draw(img)
-    for x, y in line:
-        d.ellipse([(x - w) * K, (y - w) * K, (x + w) * K, (y + w) * K], fill=color)
-
-
-def scene():
-    img = Image.fromarray(ramp((xx - 520) / 1280 - (yy - H * .5) / 2600, [(0, PAGE), (.25, '#0b1538'), (.55, '#13296a'), (1, '#1c46b0')]).astype('uint8'))
-    cloud(img, '#5f6fb4', '#33499a', [(1130, 118, 26), (1172, 100, 36), (1216, 116, 28), (1090, 126, 16), (1250, 126, 16)])
-    cloud(img, '#8f93bd', '#4a68b8', [(1700, 330, 70), (1780, 290, 90), (1620, 390, 80), (1500, 420, 80), (1380, 430, 70), (1800, 420, 120)])
-    # the PC: its back first, then its white front
-    shape(img, [(1630, 66), (1716, 96), (1712, 318), (1628, 362)], '#6f6a86')
-    shape(img, [(1262, 52), (1360, 22), (1716, 96), (1630, 66)], '#c9c3d6')
-    shape(img, [(1390, 360), (1520, 356), (1546, 408), (1364, 412)], '#a79da6')
-    warp(img, front(), [(1262, 50), (1632, 66), (1630, 362), (1264, 382)])
-    cloud(img, '#a3a4c4', '#5b7fd0', [(840, 452, 40), (900, 434, 54), (950, 424, 66), (1060, 440, 62), (1160, 452, 56), (1250, 440, 52), (1340, 446, 48), (1440, 442, 58), (1560, 446, 60), (1660, 440, 70), (1770, 440, 80), (960, 530, 110), (1100, 530, 120), (1300, 530, 120), (1500, 530, 120), (1700, 530, 130)])
-    img = potato(img, 1058, 274, 160, 114, -.3)
-    # a copper nail and a zinc one, each with a clip and its wire, like a school potato battery
-    for x, y, nail, clip, path in [(980, 104, '#f08a4b', '#22c55e', [(986, 82), (1000, -20), (1190, -10), (1268, 120)]),
-                                   (1152, 84, '#dfe3f2', '#f3f1ec', [(1158, 62), (1180, 20), (1200, 220), (1268, 240)])]:
-        shape(img, [(x, y), (x + 15, y), (x + 21, y + 108), (x + 6, y + 108)], nail)
-        wire(img, path, clip, 5.5)
-        shape(img, [(x - 9, y - 26), (x + 22, y - 26), (x + 27, y + 22), (x - 6, y + 22)], clip)
-    return img.resize((W, H), Image.LANCZOS)
-
-
-def digits(src, font):
-    """The picture in digits, the way the website draws its plane, faded into the page on the left and at the bottom."""
-    small = np.asarray(src.resize((W // CELL, H // CELL), Image.BOX)).astype(float)
-    rnd = np.random.default_rng(1)
-    base = np.asarray(src.filter(ImageFilter.GaussianBlur(CELL * .7))).astype(float) * .5 + rgb(PAGE) * .5
-    out = Image.fromarray(base.astype('uint8'))
-    d = ImageDraw.Draw(out)
+W,H,K=1800,640,2
+SW,SH=W//K,H//K
+hexa=lambda h:np.array([int(h[i:i+2],16) for i in (1,3,5)],float)/255
+PAGE=hexa('#07080c')
+Y,X=np.mgrid[0:SH,0:SW].astype(float); X=(X+.5)/100; Y=(Y+.5)/100   # 9 x 3.2 units, y down
+nrm=lambda v:v/(np.linalg.norm(v,axis=-1,keepdims=True)+1e-9)
+L=nrm(np.array([-.55,-.72,.62]))          # key light, top left, towards the viewer (+z)
+def ramp(t,stops):
+    t=np.clip(t,0,1); c=np.stack([hexa(c) for _,c in stops]); s=[s for s,_ in stops]
+    return np.stack([np.interp(t,s,c[:,k]) for k in range(3)],-1)
+smooth=lambda a,b,x:(lambda t:t*t*(3-2*t))(np.clip((x-a)/(b-a),0,1))
+def blur(a,s):
+    r=int(3*s)+1; k=np.exp(-.5*(np.arange(-r,r+1)/s)**2); k/=k.sum()
+    for ax in (0,1):
+        q=np.moveaxis(a,ax,0); q=np.pad(q,[(r,r)]+[(0,0)]*(q.ndim-1),'edge')
+        a=np.moveaxis(sum(w*q[n:n+len(q)-2*r] for n,w in enumerate(k)),0,ax)
+    return a
+def sky():
+    g=ramp((X-3.0)/6-(Y-1.2)/9,[(0,'#07080c'),(.3,'#0a1230'),(.65,'#10265f'),(1,'#1a41a6')]); return g
+def cloud(img,cx,cy,w,h,seed,alpha=.95,lo='#23356f',hi='#d5d6e6',n=70):
+    """A heap of balls lit from the top left; small ones sit on the outside like real cumulus"""
+    r=np.random.default_rng(seed); z=np.full(X.shape,-9.); 
+    for i in range(n):
+        t=r.uniform(-1,1); top=(1-abs(t)**1.8)
+        rad=h*(.16+.34*r.random()**1.6)*(.45+.55*top)
+        x=cx+t*w; y=cy-r.random()**.7*top*h*.82; zz=r.uniform(-.3,.3)*h
+        d=rad**2-(X-x)**2-(Y-y)**2
+        z=np.maximum(z,np.where(d>0,zz+np.sqrt(np.maximum(d,0)),-9))
+    m=(z>-8).astype(float)
+    zf=np.where(m>0,z,-.3*h); zb=blur(zf,1.6)*.75+blur(zf,6)*.25
+    gy,gx=np.gradient(zb,.01); N=nrm(np.stack([-gx,-gy,np.ones_like(gx)*.9],-1))
+    lit=np.clip(N@L,0,1)*.8+.2*smooth(cy,cy-h,Y)
+    a=blur(m,1.2)*alpha*(1-smooth(cy-.05*h,cy+.55*h,Y)*.55)
+    c=ramp(lit,[(0,lo),(.35,'#4b5a94'),(.7,'#9397b8'),(1,hi)])
+    return img+(c-img)*a[...,None]
+def march(f,x0,x1,y0,y1,zmax=3,steps=110):
+    """Hits of a distance function f(p) in a box, seen straight on: mask, points, normals, how shut in each spot is"""
+    m=(X>x0)&(X<x1)&(Y>y0)&(Y<y1); p=np.stack([X[m],Y[m],np.full(m.sum(),zmax)],-1); live=np.ones(len(p),bool); hit=np.zeros(len(p),bool)
+    for _ in range(steps):
+        i=np.where(live)[0]
+        if not len(i):break
+        d=f(p[i]); p[i,2]-=d*.75; h=d<.003; hit[i[h]]=True; live[i[h|(p[i,2]<-zmax)]]=False
+    q=p[hit]; e=.006; N=nrm(np.stack([f(q+e*np.eye(3)[k])-f(q-e*np.eye(3)[k]) for k in range(3)],-1))
+    ao=np.ones(len(q))
+    for s in (.06,.16,.32): ao-=np.clip(s-f(q+N*s),0,s)/s*.24
+    sh=np.ones(len(q)); t=.05
+    for _ in range(22):
+        d=f(q+N*.02+L*t); sh=np.minimum(sh,np.clip(9*d/t,0,1)); t+=.07
+    M=np.zeros(m.shape,bool); idx=np.where(m); M[idx[0][hit],idx[1][hit]]=True
+    return M,q,N,np.clip(ao,.1,1),sh
+def rot(a,ax):
+    c,s=np.cos(a),np.sin(a); return np.array({'z':[[c,-s,0],[s,c,0],[0,0,1]],'x':[[1,0,0],[0,c,-s],[0,s,c]],'y':[[c,0,s],[0,1,0],[-s,0,c]]}[ax])
+smin=lambda a,b,k:(lambda h:b*(1-h)+a*h-k*h*(1-h))(np.clip(.5+.5*(b-a)/k,0,1))
+# each dent: where, how long, how wide, its turn, how deep. None alike, and most of the skin has none
+DENTS=[(-.70,-.16,.085,.050,.5,.020),(.02,.20,.13,.070,-.5,.026),(.47,-.42,.07,.045,1.1,.018),(-.16,-.36,.05,.036,.2,.012),(.70,.02,.10,.060,.9,.022),(.30,-.12,.035,.030,0,.010),(-.42,.34,.07,.045,-.9,.018)]
+def noise(q,seed,freq,octaves=3):
+    """Uneven bumps with no repeat: waves in random directions on top of each other"""
+    r=np.random.default_rng(seed); out=0
+    for o in range(octaves):
+        for _ in range(5):
+            d=nrm(r.normal(size=3)); out=out+np.sin(q@d*freq*1.9**o*r.uniform(.7,1.3)+r.uniform(0,6.3))/5/1.9**o
+    return out
+def dent(q,u,v,a,b,t):
+    """A short curved crease"""
+    x,y=q[...,0]-u,q[...,1]-v; c,s=np.cos(t),np.sin(t); x,y=x*c+y*s,y*c-x*s; y=y+x*x*(1.2 if t>0 else -1.2)
+    return x/a,y/b
+def potato_sdf(c,s,R):
+    def f(p):
+        q=(p-c)@R/s
+        d=smin(np.linalg.norm((q-[-.36,.09,0])/[.80,.66,.68],axis=-1)*.66-.66,np.linalg.norm((q-[.36,-.05,.02])/[.84,.80,.76],axis=-1)*.76-.76,.42)
+        d=smin(d,np.linalg.norm(q-[.62,.30,.12],axis=-1)-.46,.30); d=smin(d,np.linalg.norm(q-[-.50,-.24,.10],axis=-1)-.46,.28)
+        d=d+.050*noise(q,SEED,2.6)+.013*noise(q,9,9,2)
+        for u,v,a,b,t,g in DENTS:
+            x,y=dent(q,u,v,a,b,t); d=d+(q[...,2]>0)*g*(np.exp(-x*x-y*y)-.18*np.exp(-x*x-(y-1.9)**2))
+        return d*s*.7
+    return f
+def skin(q,c,s,R):
+    """Patchy skin, a little darker down in the dents"""
+    o=(q-c)@R/s; k=1+.10*noise(o,3,4)+.07*noise(o,5,13,2)
+    for u,v,a,b,t,g in DENTS:
+        x,y=dent(o,u,v,a,b,t); k=k-7*g*np.exp(-x*x-y*y)
+    return np.clip(k,.4,1.15)[:,None]
+SEED=4
+def paint(img,M,col,a=1.):
+    lay=img.copy(); lay[M]=col; e=blur(M.astype(float),.7)[...,None]*a
+    return np.where(M[...,None],lay,img)
+SKIN=[(0,'#1b1a38'),(.22,'#4f3f55'),(.45,'#97765f'),(.7,'#d0b08a'),(1,'#f7ead2')]
+def shade(N,ao,sh,stops,gain=1.):
+    k=np.clip(N@L,0,1)*sh*ao; rim=np.clip(N@nrm(np.array([.8,.35,.15])),0,1)**2
+    return np.clip(ramp((k*.86+.14*ao)*gain,stops)+rim[:,None]*hexa('#3d6be0')*.45*ao[:,None],0,1)
+def big_potato():
+    im=sky(); im=cloud(im,8.0,1.75,1.5,1.2,3,.8,n=80); im=cloud(im,5.0,1.0,.75,.45,11,.6,n=40); im=cloud(im,5.5,2.35,1.2,.7,5,.85)
+    f=potato_sdf(np.array([6.85,1.2,0]),1.0,rot(-.32,'z')@rot(0,'y')); M,q,N,ao,sh=march(f,5.0,8.8,0,2.8)
+    im=paint(im,M,shade(N,ao,sh,SKIN)*skin(q,np.array([6.85,1.2,0]),1.0,rot(-.32,'z')@rot(0,'y'))); im=cloud(im,7.4,2.72,1.9,.55,8,.96,n=100); return im
+def digits(a,cell=8):
+    """Bright digits on a soft copy of the picture, so light and shade stay readable"""
+    big=Image.fromarray((np.clip(a,0,1)*255).astype('uint8')).resize((W,H),Image.LANCZOS)
+    small=np.asarray(big.resize((W//cell,H//cell),Image.BOX)).astype(float); font=ImageFont.truetype(sys.argv[1],int(cell*1.3)); r=np.random.default_rng(1)
+    base=np.asarray(big.filter(ImageFilter.GaussianBlur(cell*.55))).astype(float)*.56+PAGE*255*.44
+    out=Image.fromarray(base.astype('uint8')); d=ImageDraw.Draw(out); R='.:1742053689'
     for y in range(small.shape[0]):
         for x in range(small.shape[1]):
-            c = small[y, x]
-            lum = float(c @ np.array([.35, .45, .2])) / 255
-            if lum < .05:
-                continue
-            n = int(np.clip(lum ** .6 * len(RAMP) + rnd.random() * 1.6 - (0 if lum > .75 else .6), 0, len(RAMP) - 1))
-            up = 1.22 if lum > .3 else 1
-            d.text((x * CELL + CELL / 2, y * CELL + CELL / 2), RAMP[n], font=font, anchor='mm', fill=tuple(int(min(255, v * up)) for v in c))
-    a = np.asarray(out).astype(float)
-    y, x = np.mgrid[0:H, 0:W]
-    ease = lambda t: np.clip(t, 0, 1) ** 2 * (3 - 2 * np.clip(t, 0, 1))
-    k = ease((x - 560) / 260) * (1 - ease((y - 440) / 190))
-    return Image.fromarray((rgb(PAGE) + (a - rgb(PAGE)) * k[..., None]).astype('uint8'))
-
-
-if __name__ == '__main__':
-    pic = scene()
-    pic.save('scene.png')
-    digits(pic, ImageFont.truetype(sys.argv[1], int(CELL * 1.22))).quantize(256, dither=Image.Dither.NONE).save('field.png', optimize=True)
+            c=small[y,x]; lum=float(c@[.3,.55,.15])/255
+            if lum<.045: continue
+            n=int(np.clip(lum**.55*len(R)+r.random()*2-1,0,len(R)-1)); d.text((x*cell+cell/2,y*cell+cell/2),R[n],font=font,anchor='mm',fill=tuple(int(min(255,v*1.18+4)) for v in c))
+    o=np.asarray(out).astype(float)/255; yy,xx=np.mgrid[0:H,0:W]
+    k=smooth(620,980,xx)*(1-smooth(430,630,yy)); return Image.fromarray(((PAGE+(o-PAGE)*k[...,None])*255).astype('uint8'))
+if __name__=='__main__':
+    digits(big_potato()).quantize(256,dither=Image.Dither.NONE).save('field.png',optimize=True)

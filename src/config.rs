@@ -341,9 +341,39 @@ pub fn stuck_clients(first_seen: &mut std::collections::HashMap<u32, std::time::
     hidden.iter().copied().filter(|pid| now.duration_since(*first_seen.entry(*pid).or_insert(now)) >= STUCK_AFTER).collect()
 }
 
+/// How long a Roblox Windows won't let Potato clear can hold up the others' next round.
+const TRIM_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// One go at the timer's round: frees every client in `ready` that isn't in `done` yet. The round is over, and the
+/// timer starts again, only once they're all done (or some are, and the rest kept failing for a minute). Until then
+/// it returns None and the next tick tries again, so a miss never costs a whole interval. Returns how many it left.
+pub fn trim_round(ready: &[u32], done: &mut std::collections::HashSet<u32>, overdue: std::time::Duration, mut free: impl FnMut(u32) -> bool) -> Option<usize> {
+    for &pid in ready {
+        if !done.contains(&pid) && free(pid) {
+            done.insert(pid);
+        }
+    }
+    let left = ready.iter().filter(|pid| !done.contains(pid)).count();
+    (!done.is_empty() && (left == 0 || overdue >= TRIM_GIVE_UP)).then_some(left)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_trim_round_only_ends_once_roblox_was_really_freed() {
+        let secs = std::time::Duration::from_secs;
+        let mut done = Default::default();
+        assert_eq!(trim_round(&[], &mut done, secs(900), |_| true), None, "no Roblox open: still due, not skipped");
+        assert_eq!(trim_round(&[1, 2], &mut done, secs(0), |_| false), None, "Windows said no: try again next tick");
+        assert_eq!(trim_round(&[1, 2], &mut done, secs(2), |pid| pid == 1), None, "one is left");
+        let mut asked = Vec::new();
+        assert_eq!(trim_round(&[1, 2], &mut done, secs(4), |pid| { asked.push(pid); true }), Some(0));
+        assert_eq!(asked, [2], "the one already freed isn't freed twice");
+        done.clear();
+        assert_eq!(trim_round(&[1, 2], &mut done, secs(60), |pid| pid == 1), Some(1), "one that never works can't stop the others' timer");
+    }
 
     #[test]
     fn extra_clients_closes_the_oldest_past_the_limit() {

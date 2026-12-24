@@ -38,7 +38,7 @@ On a PC running 4 clients, one click of **Free Roblox RAM** freed 3.4 GB.
 2. Run it. Windows warns about apps that aren't signed yet: click **More Info**, then **Run Anyway**.
 3. Say yes to the admin prompt. Potato needs it to reach Roblox in other accounts' RDP logins.
 
-Closing the window keeps Potato running in the tray. New versions install themselves from the banner at the top.
+Closing the window minimizes it to the taskbar and Potato keeps working. Quit Potato (right-click its tray icon, or in Settings) really closes it. New versions install themselves from the banner at the top.
 
 ## What it does
 

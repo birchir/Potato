@@ -61,7 +61,6 @@ pub fn is_admin() -> bool {
     unsafe { IsUserAnAdmin().as_bool() }
 }
 
-/// Start Potato again with admin rights (Windows asks first) and let this copy close.
 /// One Potato per login: the user found a pile of Potatoes under the tray's ^ arrow, each a running copy. A copy that
 /// starts while another runs shows that one's window and quits. It waits a few seconds first, because an update
 /// starts the new copy just before the old one closes.
@@ -81,7 +80,21 @@ pub fn already_running() -> bool {
     true
 }
 
-/// Bring the running Potato's window up (it may be closed to the tray): a top-level window titled "Potato" from
+/// Whether the Potato app (not a helper) runs in this login. It runs as admin and the helper doesn't, so the helper
+/// may be refused its mutex: that means it's there too.
+pub fn app_open_here() -> bool {
+    use windows::Win32::Foundation::ERROR_ACCESS_DENIED;
+    use windows::Win32::System::Threading::{OpenMutexW, SYNCHRONIZATION_SYNCHRONIZE};
+    match unsafe { OpenMutexW(SYNCHRONIZATION_SYNCHRONIZE, false, w!("Local\\PotatoApp")) } {
+        Ok(h) => {
+            let _ = unsafe { CloseHandle(h) };
+            true
+        }
+        Err(e) => e.code() == ERROR_ACCESS_DENIED.to_hresult(),
+    }
+}
+
+/// Bring the running Potato's window up (it may be minimized): a top-level window titled "Potato" from
 /// another potato*.exe process, so a folder named Potato in File Explorer doesn't count.
 fn show_other_potato() {
     use windows::Win32::Foundation::{HWND, LPARAM};
@@ -125,6 +138,7 @@ fn image_name(pid: u32) -> Option<String> {
     ok.then(|| path.rsplit('\\').next().unwrap_or_default().to_lowercase())
 }
 
+/// Start Potato again with admin rights (Windows asks first) and let this copy close.
 pub fn relaunch_as_admin() -> bool {
     let Ok(exe) = std::env::current_exe() else { return false };
     let exe: Vec<u16> = exe.as_os_str().encode_wide_z();
