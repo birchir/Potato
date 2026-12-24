@@ -75,6 +75,8 @@ pub struct Engine {
     pub note: String,
     /// each client's CPU use since the last look, in percent of the whole PC
     pub cpu_pct: HashMap<u32, f32>,
+    /// every Roblox's CPU and RAM together, for the live graph
+    pub share: crate::live::Share,
     /// restarts and crash rejoins per account, for the report
     pub restarts: HashMap<String, u32>,
     /// the Roblox user id each client plays as (PID -> id), from its log; several Roblox accounts can share
@@ -153,6 +155,7 @@ impl Engine {
             rdp: Default::default(),
             note: String::new(),
             cpu_pct: HashMap::new(),
+            share: Default::default(),
             restarts: HashMap::new(), roblox_ids: HashMap::new(), games: HashMap::new(),
             cpu_set: HashMap::new(),
             helper_set: HashMap::new(),
@@ -417,6 +420,12 @@ impl Engine {
                     self.cpu_pct.insert(c.pid, (c.cpu_time.saturating_sub(*t) as f32 / wall / cores * 100.0).min(100.0));
                 }
             }
+        }
+        if self.clients.is_empty() || !self.cpu_pct.is_empty() {   // the first look at a Roblox can't tell its CPU yet
+            *self.share.lock().unwrap() = Some(crate::live::Roblox {
+                cpu: (self.cpu_pct.values().sum::<f32>() / 100.0).clamp(0.0, 1.0),
+                ram: self.clients.iter().map(|c| c.ram).sum::<u64>() as f32 / self.memory.1.max(1) as f32,
+            });
         }
         self.cpu_seen = self.clients.iter().map(|c| (c.pid, (c.cpu_time, now))).collect();
     }

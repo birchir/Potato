@@ -14,7 +14,7 @@ static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
 fn data_dir() -> std::path::PathBuf {
     static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let d = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target").join("test-programdata");
+        let d = std::env::temp_dir().join("potato-test-programdata");   // a TMPDIR of its own lets the two tests run at the same time
         let _ = std::fs::remove_dir_all(&d);
         unsafe { std::env::set_var("ProgramData", &d) };   // before any engine starts: the tests share it
         // each demo account signed in to one of Roblox's own accounts, so real avatars load
@@ -75,6 +75,9 @@ fn draw_the_window() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness([1180.0, 800.0]);   // the window's own size when it opens
     steps(&mut h, 2100);   // the graphs fill in
+    save(&mut h, "overview");
+    h.get_by_label("Live Windows").scroll_to_me();
+    h.run_steps(20);
     for size in ["Small", "Medium", "Large"] {
         h.get_by_role_and_label(egui::accesskit::Role::RadioButton, size).click();
         h.run_steps(4);
@@ -144,6 +147,8 @@ fn click_and_type_everywhere() {
     let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness([1400.0, 900.0]);
     // Overview: free one tile's RAM, then every picture size really changes the pictures
+    h.get_all_by_label("Free RAM").next().expect("a tile with Free RAM").scroll_to_me();   // the pictures are under the graph
+    steps(&mut h, 20);
     h.get_all_by_label("Free RAM").next().expect("a tile with Free RAM").click();
     let mut said = false;
     for _ in 0..160 {   // it runs on its own thread: wait up to ~5 s for its result
@@ -163,6 +168,8 @@ fn click_and_type_everywhere() {
     }
     assert!(widths[0] < widths[1] && widths[1] < widths[2], "Small, Medium and Large each change the pictures: {widths:?}");
     // the command bar's buttons each do something
+    h.get_by_label("Free PC RAM").scroll_to_me();
+    steps(&mut h, 20);
     h.get_by_label("Free PC RAM").click();
     let mut said = false;
     for _ in 0..160 {
@@ -186,12 +193,15 @@ fn click_and_type_everywhere() {
         }
     }
     assert!(said, "the second click restarts");
+    h.get_by_role_and_label(Role::RadioButton, "RAM").click();
+    steps(&mut h, 4);
+    assert!(h.query_by_label_contains("RAM over the last").is_some(), "the graph switches to RAM");
     save(&mut h, "clicked-overview");
 
     // Accounts: open Alt1's card, pick a preset, then type an FPS cap over it
     h.get_by_role_and_label(Role::Tab, "Accounts").click();
     steps(&mut h, 4);
-    assert!(h.query_by_label("@builderman").is_some(), "each account shows its Roblox username");
+    assert!(h.query_by_label("Roblox Account: builderman").is_some(), "each account shows its Roblox username");
     // a row's switch turns Potato off and on for that account without leaving the list
     for want in [false, true] {
         h.get_by_role_and_label(Role::Switch, "Potato Runs Alt2").click();
@@ -233,14 +243,18 @@ fn click_and_type_everywhere() {
     steps(&mut h, 10);
     h.get_by_role_and_label(Role::Button, "Optimize Now").click();
     steps(&mut h, 30);
-    assert_eq!((saved()["helperCores"].as_u64(), saved()["trimMinutes"].as_u64()), (Some(2), Some(5)), "Optimize Now separated RDP cores and frees RAM every 5 min");
+    assert_eq!((saved()["helperCores"].as_u64(), saved()["trimMinutes"].as_u64()), (Some(0), Some(5)), "Optimize Now frees RAM every 5 min and leaves the cores alone");
     let p = potato::power::read();
-    assert!(p.high_performance && p.boost_off && p.fast_startup_off, "and applied every power setting");
+    assert!(p.high_performance && p.smooth_rdp && p.fast_startup_off && !p.boost_off, "and applied every power setting that can't slow Roblox down");
     assert!(!p.updates_off, "but never stops Windows Updates by itself");
     assert!(h.query_by_label("Your PC is fully optimized").is_some());
     h.get_by_role_and_label(Role::Switch, "High Performance Power Plan").click();
     steps(&mut h, 30);
     assert!(!potato::power::read().high_performance, "its switch puts the power plan back");
+    h.get_by_role_and_label(Role::Switch, "Turn Off CPU Boost").click();
+    steps(&mut h, 30);
+    assert!(potato::power::read().boost_off, "the ones that can lower performance still have their own switch");
+    save(&mut h, "performance-optimize");
     h.get_by_role_and_label(Role::Tab, "Windows").click();
     steps(&mut h, 4);
     h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();

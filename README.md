@@ -23,7 +23,7 @@
 </p>
 
 <p align="center">
-  <img src="assets/screenshot.png" width="820" alt="The Potato window: the Overview, with a live picture of every alt, CPU and RAM graphs, and who is playing what">
+  <img src="assets/screenshot.png" width="820" alt="The Potato window: the Overview, with a live picture of every alt, a CPU and RAM graph, and who is playing what">
 </p>
 
 Potato is one small Windows app that turns every Roblox client on your PC down to the minimum: lowest graphics, the
@@ -47,9 +47,9 @@ Closing the window keeps Potato running in the tray. New versions install themse
 | **Lowest graphics and an FPS cap** | Uses Roblox's own Graphics Quality and Maximum Frame Rate settings, per account, and puts them back every time Roblox rewrites them. |
 | **Even Lower Graphics** | Every Fast Flag Roblox still accepts that lowers quality: lowest textures, no grass, blockier shapes, a gray sky and frozen lighting. |
 | **Free RAM** | Moves RAM Roblox isn't using out of the way, on a timer or a click, and clears the files Windows keeps in RAM when it gets full. |
-| **Live previews** | The Overview shows every RDP and Roblox window live, in Small, Medium or Large, with its RAM and CPU. Click one to go to it. Closed alts open with one click, and the PC's CPU and RAM are graphed under them. Every account shows its Roblox avatar. |
+| **Live previews** | The Overview shows every RDP and Roblox window live, in Small, Medium or Large, with its RAM and CPU. Click one to go to it. Closed alts open with one click, and what Roblox uses of the PC's CPU and RAM is graphed above them. Every account shows its Roblox avatar. |
 | **CPU control** | Priority, a hard CPU limit per client, its own CPU cores and Windows 11 Efficiency Mode. RDPs and AutoHotkey can get their own cores, away from Roblox. |
-| **Optimize** | One Optimize Now button turns on Windows' High Performance plan, CPU boost off, Fast Startup off, freeing Roblox's RAM every 5 minutes, separate CPU cores for RDPs and Smoother RDPs (Windows' Remote Desktop picture and connection settings for laggy alts). Each one has its own switch to turn it back off. |
+| **Optimize** | One Optimize Now button turns on freeing Roblox's RAM every 5 minutes, Windows' High Performance plan, Smoother RDPs (Windows' Remote Desktop picture and connection settings for laggy alts) and Fast Startup off. Each one has its own switch to turn it back off. Settings that can slow Roblox down, like CPU boost off and separate CPU cores for RDPs, are listed apart under Can Lower Performance, and Optimize Now leaves them alone. |
 | **Stop Windows Updates** | Stops Windows updating and restarting by itself, so an update can't undo alts signing in together, and keeps it stopped. The Microsoft Store can't install or update apps until you undo it. |
 | **Restart into the same server** | Closes clients and reopens each one in the server it was in, public or private. On a click, every few hours, or when a client grows past a memory limit you set. |
 | **Clean up after outages** | One Client Only closes the older copy when a second Roblox opens on the same account. Rejoin After A Crash reopens a client that closed by itself. |
@@ -119,5 +119,5 @@ The settings logic is plain Rust and its tests run on any OS. Off Windows the ap
 
 ## License
 
-MIT. Not affiliated with Roblox Corporation. DM Sans and Geist fonts, under the SIL Open Font License. Phosphor icons, under the MIT License
+MIT. Not affiliated with Roblox Corporation. Geist and Geist Mono fonts, under the SIL Open Font License. Phosphor icons, under the MIT License
 (`assets/fonts/OFL.txt`).

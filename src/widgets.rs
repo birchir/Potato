@@ -1,8 +1,7 @@
 //! The look of the window: colors, type, icons and the controls every page is built from. Pages (app.rs) only
-//! arrange these, so the look changes here in one place. The house app look (getdoze.net's app window, 2026-12-20):
-//! a top tab bar with a light pill for the open page, flat dark cards with a 1px light edge and 14 px corners, a
-//! title row with a quiet count on the right over a hairline, DM Sans (Doze's font), thin Phosphor icons, near-square
-//! bordered controls, small switches, a side menu for a page's sections and a status bar at the bottom.
+//! arrange these, so the look changes here in one place. The same look as the battlebot.dev dashboard (2026-12-24): a side
+//! menu, a near-black page with the potato field behind a big title, boxes with a thin light edge, Geist with small
+//! notes in Geist Mono, green for good, red for bad and nothing else colored.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -10,47 +9,46 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 use eframe::egui::{self, Color32, CornerRadius, FontFamily, Frame, Margin, Pos2, RichText, Sense, Stroke, Ui, vec2};
 
-// Doze's black theme, read from its app (Doze.exe's built-in page, data-theme="black", 2026-12-20)
 /// the page
-pub const CANVAS: Color32 = Color32::from_rgb(13, 13, 13);
-/// the top bar
-pub const CHROME: Color32 = Color32::from_rgb(17, 17, 17);
+pub const CANVAS: Color32 = Color32::from_rgb(7, 8, 12);
+/// the side menu
+pub const CHROME: Color32 = Color32::from_rgb(10, 11, 15);
 /// a card
-pub const CARD: Color32 = Color32::from_rgb(23, 23, 23);
+pub const CARD: Color32 = Color32::from_rgb(17, 17, 20);
 /// every card's and box's 1px edge
-pub const EDGE: Color32 = Color32::from_rgb(50, 50, 50);
-/// a card inside a card, text boxes' inside
-pub const WELL: Color32 = Color32::from_rgb(20, 20, 20);
+pub const EDGE: Color32 = Color32::from_rgb(41, 41, 44);
 /// hover
-pub const CARD_HI: Color32 = Color32::from_rgb(36, 36, 36);
+pub const CARD_HI: Color32 = Color32::from_rgb(28, 29, 34);
 /// buttons, boxes, dropdowns
-pub const CONTROL: Color32 = Color32::from_rgb(32, 32, 32);
+pub const CONTROL: Color32 = Color32::from_rgb(26, 27, 31);
 /// their 1px edge
-pub const CONTROL_EDGE: Color32 = Color32::from_rgb(92, 92, 92);
-pub const CONTROL_HI: Color32 = Color32::from_rgb(41, 41, 41);
+pub const CONTROL_EDGE: Color32 = Color32::from_rgb(52, 53, 58);
+pub const CONTROL_HI: Color32 = Color32::from_rgb(38, 39, 44);
 /// the chosen item in a side menu, and its edge
-pub const PICKED: Color32 = Color32::from_rgb(41, 41, 41);
-pub const PICKED_EDGE: Color32 = Color32::from_rgb(102, 102, 102);
+pub const PICKED: Color32 = Color32::from_rgb(26, 27, 32);
+pub const PICKED_EDGE: Color32 = Color32::from_rgb(45, 46, 51);
 /// lines inside a card
-pub const LINE: Color32 = Color32::from_rgb(44, 44, 44);
-pub const LINE_HI: Color32 = Color32::from_rgb(70, 70, 70);
+pub const LINE: Color32 = Color32::from_rgb(33, 34, 38);
+pub const LINE_HI: Color32 = Color32::from_rgb(72, 73, 80);
 /// switch tracks and empty bars
-pub const TRACK: Color32 = Color32::from_rgb(51, 51, 51);
-pub const TEXT: Color32 = Color32::from_rgb(245, 245, 245);
-pub const DIM: Color32 = Color32::from_rgb(214, 214, 214);
-pub const FAINT: Color32 = Color32::from_rgb(173, 173, 173);   // Doze's muted, 8.4:1 on CARD
-pub const OFF: Color32 = Color32::from_rgb(120, 120, 120);
-/// the light pill of the open page, switches that are on, the main button
-pub const ACCENT: Color32 = Color32::from_rgb(228, 228, 228);
-/// the potato's gold: running, and the CPU bars
-pub const LIVE: Color32 = Color32::from_rgb(242, 190, 106);
-pub const BAD: Color32 = Color32::from_rgb(249, 181, 196);
+pub const TRACK: Color32 = Color32::from_rgb(38, 39, 44);
+pub const TEXT: Color32 = Color32::from_rgb(243, 242, 238);
+pub const DIM: Color32 = Color32::from_rgb(196, 197, 206);
+pub const FAINT: Color32 = Color32::from_rgb(146, 147, 156);   // 6:1 on CARD
+pub const OFF: Color32 = Color32::from_rgb(108, 109, 118);
+/// switches that are on, the main button
+pub const ACCENT: Color32 = Color32::from_rgb(243, 242, 238);
+/// good: running
+pub const LIVE: Color32 = Color32::from_rgb(80, 189, 134);
+pub const BAD: Color32 = Color32::from_rgb(229, 72, 77);
 /// a card's corners
-pub const ROUND: u8 = 12;
-/// buttons, boxes and dropdowns: nearly square, like Doze's
-pub const SMALL_ROUND: u8 = 5;
+pub const ROUND: u8 = 16;
+/// buttons, boxes and dropdowns
+pub const SMALL_ROUND: u8 = 9;
 /// the space between cards
 pub const GAP: f32 = 14.0;
+/// the room inside a card, left and right
+pub const PAD: f32 = 22.0;
 
 /// Windows' "Animation effects" setting: off turns every animation here off (reduced motion).
 pub static MOTION: AtomicBool = AtomicBool::new(true);
@@ -64,9 +62,14 @@ pub fn semi(text: &str, size: f32) -> RichText {
     RichText::new(text).size(size).family(FontFamily::Name("semi".into()))
 }
 
-/// A heading: bold, tracked in tight like Doze's (-5% on page titles, -2% on card titles).
+/// A heading: the same weight as the rest, only bigger, tracked in a touch when it's large.
 pub fn heading(text: &str, size: f32) -> RichText {
-    RichText::new(text).size(size).family(FontFamily::Name("bold".into())).extra_letter_spacing(-size * if size >= 22.0 { 0.045 } else { 0.02 })
+    RichText::new(text).size(size).family(FontFamily::Name("semi".into())).extra_letter_spacing(if size >= 26.0 { -size * 0.02 } else { 0.0 })
+}
+
+/// Small notes and units.
+pub fn mono(size: f32) -> egui::FontId {
+    egui::FontId::new(size, FontFamily::Name("mono".into()))
 }
 
 pub fn semi_font(size: f32) -> egui::FontId {
@@ -158,93 +161,84 @@ fn icon_in(p: &egui::Painter, family: &str, kind: Icon, c: Pos2, size: f32, colo
     p.galley(c - g.mesh_bounds.center().to_vec2(), g, color);
 }
 
-/// A page in the top bar: icon and name; the open one is a light pill with dark text. A dot when something there needs you.
-pub fn tab_item(ui: &mut Ui, kind: Icon, name: &str, picked: bool, alert: bool) -> egui::Response {
-    let font = semi_font(13.5);
-    let w = ui.painter().layout_no_wrap(name.into(), font.clone(), TEXT).size().x + 46.0;
-    let (rect, resp) = ui.allocate_exact_size(vec2(w, 34.0), Sense::click());
-    let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
-    let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), picked, dur(0.16));
-    let p = ui.painter();
-    p.rect_filled(rect, 9.0, CARD_HI.gamma_multiply(hover * (1.0 - on)));
-    p.rect_filled(rect, 9.0, ACCENT.gamma_multiply(on));
-    let ink = DIM.lerp_to_gamma(TEXT, hover).lerp_to_gamma(CANVAS, on);
-    icon_in(p, if picked { "icons-solid" } else { "icons" }, kind, egui::pos2(rect.left() + 21.0, rect.center().y), 16.0, ink);
-    p.text(egui::pos2(rect.left() + 34.0, rect.center().y), egui::Align2::LEFT_CENTER, name, font, ink);
+/// A page in the side menu: icon and name, the open one in a box. A dot when something there needs you.
+pub fn nav_item(ui: &mut Ui, kind: Icon, name: &str, picked: bool, alert: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
+    side_row(ui, &resp, rect, kind, name, picked, if picked { "icons-solid" } else { "icons" });
     if alert {
-        p.circle_filled(egui::pos2(rect.right() - 5.0, rect.top() + 6.0), 4.0, BAD);
+        ui.painter().circle_filled(egui::pos2(rect.right() - 16.0, rect.center().y), 4.0, BAD);
     }
     resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, picked, name));
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A page's name and a line about it, with its own buttons on the right.
-pub fn page_head(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui)) {
-    ui.horizontal(|ui| {
-        ui.vertical(|ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            ui.label(heading(title, 28.0).color(TEXT));
-            if !note.is_empty() {
-                ui.label(RichText::new(note).size(13.5).color(FAINT));
-            }
-        });
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
-    });
-    ui.add_space(14.0);
+/// One line of a side menu, for the window's pages and for a page's own sections.
+fn side_row(ui: &Ui, resp: &egui::Response, rect: egui::Rect, kind: Icon, name: &str, picked: bool, icons: &str) {
+    let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
+    let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), picked, dur(0.15));
+    let p = ui.painter();
+    p.rect_filled(rect, 10.0, CARD.gamma_multiply(hover * (1.0 - on)));
+    p.rect_filled(rect, 10.0, PICKED.gamma_multiply(on));
+    p.rect_stroke(rect, 10.0, Stroke::new(1.0, PICKED_EDGE.gamma_multiply(on)), egui::StrokeKind::Inside);
+    let ink = FAINT.lerp_to_gamma(DIM, hover).lerp_to_gamma(TEXT, on);
+    let slim = rect.width() < 60.0;   // only the icon fits
+    icon_in(p, icons, kind, egui::pos2(if slim { rect.center().x } else { rect.left() + 21.0 }, rect.center().y), 17.0, ink);
+    if slim {
+        return;
+    }
+    p.text(egui::pos2(rect.left() + 42.0, rect.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(14.0), DIM.lerp_to_gamma(TEXT, hover.max(on)));
 }
 
-/// The parts of a long page in one round bar; the chosen one is white.
+/// A small mono title over a part of the side menu.
+pub fn side_title(ui: &mut Ui, text: &str) {
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 26.0), Sense::hover());
+    ui.painter().text(r.left_center() + vec2(12.0, 0.0), egui::Align2::LEFT_CENTER, text, mono(11.5), FAINT);
+}
+
+/// An account in the side menu: its picture and name, then what it uses in mono on the right.
+pub fn side_account(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, value: &str, live: bool, picked: bool) -> egui::Response {
+    let (r, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, format!("Go To {name}, {value}")));
+    let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
+    let p = ui.painter();
+    p.rect_filled(r, 9.0, if picked { PICKED } else { CARD.gamma_multiply(hover) });
+    paint_avatar(p, pic, name, egui::pos2(r.left() + 21.0, r.center().y), 20.0, false, CHROME);
+    line_at(p, r.left_center() + vec2(42.0, 0.0), name, egui::FontId::proportional(13.5), if live || picked { TEXT } else { DIM }, r.width() - 118.0);
+    p.text(r.right_center() - vec2(12.0, 0.0), egui::Align2::RIGHT_CENTER, value, mono(11.5), if live { DIM } else { FAINT });
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// How far down a page its first box starts, so the art shows over it. Less on a short window.
+pub fn head_height(ui: &Ui) -> f32 {
+    if ui.ctx().content_rect().height() < 700.0 { 150.0 } else { 196.0 }
+}
+
+/// A page's big name over the art, a line about it, and its buttons under that.
+pub fn page_head(ui: &mut Ui, title: &str, note: &str, buttons: impl FnOnce(&mut Ui)) {
+    let (top, height) = (ui.cursor().top(), head_height(ui));
+    let short = height < 180.0;
+    ui.add_space(if short { 4.0 } else { 18.0 });
+    ui.label(heading(title, if short { 32.0 } else { 42.0 }).color(TEXT));
+    if !note.is_empty() {
+        ui.label(RichText::new(note).size(15.0).color(DIM));
+    }
+    ui.add_space(if short { 8.0 } else { 16.0 });
+    ui.horizontal(buttons);
+    ui.add_space((height - (ui.cursor().top() - top)).max(16.0));
+}
+
+/// The parts of a long page in one bar over its cards; the chosen one is white.
 pub fn tabs(ui: &mut Ui, picked: &mut usize, names: &[&str]) {
     let id = ui.scope_id().with("tabs");
     let options: Vec<(usize, &str)> = names.iter().copied().enumerate().collect();
     pills(ui, id, picked, &options, egui::Role::Tab);
+    ui.add_space(8.0);
 }
 
-/// A key on the keyboard, drawn as a small outlined chip (Doze's status bar).
-pub fn kbd(ui: &mut Ui, key: &str) {
-    let g = ui.painter().layout_no_wrap(key.to_string(), semi_font(11.0), FAINT);
-    let (r, _) = ui.allocate_exact_size(vec2(g.size().x + 10.0, 18.0), Sense::hover());
-    ui.painter().rect_stroke(r, 3.0, Stroke::new(1.0, OFF), egui::StrokeKind::Inside);
-    ui.painter().galley(r.center() - g.size() / 2.0, g, FAINT);
-}
-
-/// A page's sections as a side menu: icon and name, the chosen one in a box with a light bar on its left (Doze's).
-pub fn sections(ui: &mut Ui, picked: &mut usize, items: &[(Icon, &str)]) {
-    ui.spacing_mut().item_spacing.y = 4.0;
-    for (i, (kind, name)) in items.iter().enumerate() {
-        let on = *picked == i;
-        let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
-        resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, on, *name));
-        if resp.clicked() {
-            *picked = i;
-        }
-        let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
-        let t = ui.ctx().animate_bool_with_time(resp.id.with("on"), on, dur(0.15));
-        let p = ui.painter();
-        p.rect_filled(rect, 6.0, CARD_HI.gamma_multiply(hover * (1.0 - t)));
-        p.rect_filled(rect, 6.0, PICKED.gamma_multiply(t));
-        p.rect_stroke(rect, 6.0, Stroke::new(1.0, PICKED_EDGE.gamma_multiply(t)), egui::StrokeKind::Inside);
-        p.rect_filled(egui::Rect::from_min_size(egui::pos2(rect.left() - 1.0, rect.top() + 9.0), vec2(2.0, rect.height() - 18.0)), 1.0, ACCENT.gamma_multiply(t));
-        let ink = DIM.lerp_to_gamma(TEXT, hover.max(t));
-        icon(p, *kind, egui::pos2(rect.left() + 18.0, rect.center().y), 16.0, ink);
-        p.text(egui::pos2(rect.left() + 36.0, rect.center().y), egui::Align2::LEFT_CENTER, *name, semi_font(13.5), ink);
-        resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    }
-}
-
-/// A few facts in one line of text: each value, then its name in grey. No box, no dividers.
+/// A few facts, a small box each.
 pub fn facts(ui: &mut Ui, items: &[(&str, String)]) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
-        for (i, (name, value)) in items.iter().enumerate() {
-            if i > 0 {
-                ui.add_space(18.0);
-            }
-            ui.label(RichText::new(*name).size(13.0).color(FAINT));
-            ui.label(semi(value, 13.5).color(TEXT));
-        }
-    });
-    ui.add_space(18.0);
+    let list: Vec<Stat> = items.iter().map(|(name, value)| Stat { name, value: value.clone(), note: String::new(), good: false, art: None }).collect();
+    boxes(ui, &list, 18.0);
 }
 
 /// One fact in a list of them: its name, then it.
@@ -252,7 +246,7 @@ pub fn fact(ui: &mut Ui, name: &str, value: &str) {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{name} {value}")));
     ui.painter().text(rect.left_center(), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(13.0), FAINT);
-    line_at(ui.painter(), rect.left_center() + vec2(110.0, 0.0), value, egui::FontId::proportional(13.5), TEXT, rect.width() - 110.0);
+    line_at(ui.painter(), rect.left_center() + vec2(130.0, 0.0), value, egui::FontId::proportional(13.5), TEXT, rect.width() - 130.0);
 }
 
 /// One line of text from `at` (its left middle), cut off with "..." past `most`.
@@ -274,88 +268,167 @@ pub fn focus_ring(ctx: &egui::Context) {
     if ctx.data(|d| d.get_temp::<bool>(key)).unwrap_or(false) && let Some(r) = ctx.memory(|m| m.focused()).and_then(|id| ctx.read_response(id)) {
         let rect = r.rect.expand(3.0);
         let round = (rect.height() / 2.0).min(18.0);
-        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, key)).with_clip_rect(r.interact_rect.expand(6.0)).rect_stroke(rect, round, Stroke::new(2.0, LIVE), egui::StrokeKind::Inside);
+        ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, key)).with_clip_rect(r.interact_rect.expand(6.0)).rect_stroke(rect, round, Stroke::new(2.0, TEXT), egui::StrokeKind::Inside);
     }
 }
 
-/// One number: its name, the number, a line about it, and an icon.
-pub struct Stat {
-    pub name: &'static str,
+/// One number: its name, the number, and a mono line about it (green when it's good news).
+pub struct Stat<'a> {
+    pub name: &'a str,
     pub value: String,
+    pub note: String,
+    pub good: bool,
+    /// a picture of the thing it counts, at the right of its box
+    pub art: Option<&'a egui::TextureHandle>,
 }
 
-/// What's going on, as a line of text under the title: the title in white, its note, then each number and its name.
-pub fn stats(ui: &mut Ui, title: &str, note: &str, items: &[Stat]) {
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = vec2(5.0, 4.0);
-        ui.label(semi(title, 13.5).color(TEXT));
-        ui.label(RichText::new(note).size(13.0).color(FAINT));
-        for s in items {
-            ui.add_space(18.0);
-            ui.label(semi(&s.value, 13.5).color(TEXT));
-            ui.label(RichText::new(s.name).size(13.0).color(FAINT));
+/// The numbers under a page's title, a box each.
+pub fn stats(ui: &mut Ui, items: &[Stat]) {
+    boxes(ui, items, 26.0);
+}
+
+fn boxes(ui: &mut Ui, items: &[Stat], size: f32) {
+    let per = if ui.available_width() < 150.0 * items.len() as f32 { items.len().div_ceil(2) } else { items.len() };
+    let w = ((ui.available_width() - GAP * (per - 1) as f32) / per as f32).floor();
+    for line in items.chunks(per) {
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = GAP;
+            for s in line {
+                let tall = if s.note.is_empty() { 74.0 } else { 104.0 };
+                let (r, resp) = ui.allocate_exact_size(vec2(w, tall), Sense::hover());
+                resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, format!("{} {} {}", s.name, s.value, s.note)));
+                let p = ui.painter();
+                boxed(p, r);
+                if let Some(t) = s.art && w > 200.0 {
+                    let size = t.size_vec2() * (tall - 22.0) / t.size_vec2().y;
+                    let at = egui::Rect::from_min_size(egui::pos2(r.right() - size.x * 0.74, r.top() + 13.0), size);
+                    p.with_clip_rect(r.shrink(1.0).intersect(ui.clip_rect())).image(t.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
+                }
+                let (x, most) = (r.left() + 18.0, w - 28.0);
+                line_at(p, egui::pos2(x, r.top() + 24.0), s.name, egui::FontId::proportional(13.0), DIM, most);
+                line_at(p, egui::pos2(x, r.top() + if s.note.is_empty() { 49.0 } else { 53.0 }), &s.value, semi_font(size), TEXT, most);
+                if !s.note.is_empty() {
+                    line_at(p, egui::pos2(x, r.top() + 82.0), &s.note, mono(11.5), if s.good { LIVE } else { FAINT }, most);
+                }
+            }
+        });
+        ui.add_space(GAP - 6.0);
+    }
+}
+
+/// The fill and edge every box has.
+pub fn boxed(p: &egui::Painter, r: egui::Rect) {
+    p.rect(r, ROUND, CARD, Stroke::new(1.0, EDGE), egui::StrokeKind::Inside);
+}
+
+/// One line of a graph: its name, its value now, and each reading as (seconds ago, share from 0 to 1), oldest first.
+pub struct Line<'a> {
+    pub name: &'a str,
+    pub now: String,
+    pub vals: Vec<(f32, f32)>,
+    pub ink: Color32,
+}
+
+/// Lines over the last `span` seconds, the main one first: the names and values over them, a soft fill under the main
+/// one, and plain axes.
+pub fn graph(ui: &mut Ui, about: &str, lines: &[Line], span: f32, height: f32) {
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 7.0;
+        for (i, l) in lines.iter().enumerate() {
+            if i > 0 {
+                ui.add_space(14.0);
+            }
+            let (dot, _) = ui.allocate_exact_size(vec2(8.0, 20.0), Sense::hover());
+            ui.painter().circle_filled(dot.center(), 4.0, l.ink);
+            ui.label(RichText::new(l.name).size(13.0).color(DIM));
+            ui.label(semi(&l.now, 13.0).color(TEXT));
         }
     });
-    ui.add_space(22.0);
-}
-
-/// A graph of one share (0 to 1) over the last `span` seconds: its name and value over it, a line with a soft fill,
-/// and plain axes. Each value is (seconds ago, share), oldest first.
-pub fn graph(ui: &mut Ui, name: &str, value: &str, note: &str, vals: &[(f32, f32)], span: f32, ink: Color32) {
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
-        ui.label(semi(name, 16.0).color(TEXT));
-        ui.label(RichText::new(note).size(13.0).color(FAINT));
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| ui.label(semi(value, 16.0).color(TEXT)));
-    });
     ui.add_space(6.0);
-    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 170.0), Sense::hover());
-    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("{name} over the last {span:.0} seconds, now {value}")));
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let said: Vec<String> = lines.iter().map(|l| format!("{} {}", l.name, l.now)).collect();
+    resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, format!("{about} over the last {span:.0} seconds: {}", said.join(", "))));
     let p = ui.painter();
-    let small = egui::FontId::proportional(11.5);
-    let plot = egui::Rect::from_min_max(rect.min + vec2(38.0, 8.0), rect.max - vec2(0.0, 26.0));
+    let small = mono(10.5);
+    let plot = egui::Rect::from_min_max(rect.min + vec2(38.0, 8.0), rect.max - vec2(0.0, 24.0));
     for share in [0.0, 0.25, 0.5, 0.75, 1.0] {
         let y = plot.bottom() - plot.height() * share;
         p.hline(plot.x_range(), y, Stroke::new(1.0, LINE));
-        if share != 0.25 && share != 0.75 {
-            p.text(egui::pos2(plot.left() - 8.0, y), egui::Align2::RIGHT_CENTER, format!("{:.0}%", share * 100.0), small.clone(), FAINT);
-        }
+        p.text(egui::pos2(plot.left() - 8.0, y), egui::Align2::RIGHT_CENTER, format!("{:.0}%", share * 100.0), small.clone(), FAINT);
     }
-    for (at, align) in [(1.0, egui::Align2::LEFT_BOTTOM), (0.5, egui::Align2::CENTER_BOTTOM), (0.0, egui::Align2::RIGHT_BOTTOM)] {
-        let say = if at == 0.0 { "Now".to_string() } else { format!("{:.0} s ago", span * at) };
+    for (at, align) in [(1.0, egui::Align2::LEFT_BOTTOM), (0.75, egui::Align2::CENTER_BOTTOM), (0.5, egui::Align2::CENTER_BOTTOM), (0.25, egui::Align2::CENTER_BOTTOM), (0.0, egui::Align2::RIGHT_BOTTOM)] {
+        let say = if at == 0.0 { "Now".to_string() } else { format!("{:.0}s", span * at) };
         p.text(egui::pos2(plot.right() - plot.width() * at, rect.bottom()), align, say, small.clone(), FAINT);
     }
     let spot = |(ago, share): (f32, f32)| egui::pos2(plot.right() - plot.width() * ago / span, plot.bottom() - plot.height() * share.clamp(0.0, 1.0));
-    let mut pts: Vec<Pos2> = vals.iter().map(|v| spot(*v)).collect();
-    if let Some(last) = pts.last().copied() {
-        pts.push(egui::pos2(plot.right(), last.y));   // up to now, between readings
-    }
-    if pts.len() > 2 {
-        let p = p.with_clip_rect(egui::Rect::from_x_y_ranges(plot.x_range(), rect.top()..=plot.bottom() + 1.0).intersect(ui.clip_rect()));
-        let mut mesh = egui::Mesh::default();
-        for (j, pt) in pts.iter().enumerate() {
-            let up = (plot.bottom() - pt.y) / plot.height();
-            mesh.colored_vertex(*pt, ink.gamma_multiply(0.06 + 0.16 * up));   // the higher, the stronger, gone at the axis
-            mesh.colored_vertex(egui::pos2(pt.x, plot.bottom()), Color32::TRANSPARENT);
-            if j > 0 {
-                let b = (j as u32 - 1) * 2;
-                mesh.add_triangle(b, b + 1, b + 2);
-                mesh.add_triangle(b + 1, b + 2, b + 3);
-            }
+    let inside = p.with_clip_rect(egui::Rect::from_x_y_ranges(plot.x_range(), rect.top()..=plot.bottom() + 1.0).intersect(ui.clip_rect()));
+    for (i, l) in lines.iter().enumerate().rev() {   // the main line last, on top
+        let mut pts: Vec<Pos2> = l.vals.iter().map(|v| spot(*v)).collect();
+        if let Some(last) = pts.last().copied() {
+            pts.push(egui::pos2(plot.right(), last.y));   // up to now, between readings
         }
-        p.add(mesh);
-        p.add(egui::Shape::line(pts, Stroke::new(2.0, ink)));
+        let pts = curve(&pts);
+        if pts.len() < 3 {
+            continue;
+        }
+        if i == 0 {
+            let mut mesh = egui::Mesh::default();
+            for (j, pt) in pts.iter().enumerate() {
+                let up = (plot.bottom() - pt.y) / plot.height();
+                mesh.colored_vertex(*pt, l.ink.gamma_multiply(0.06 + 0.16 * up));   // the higher, the stronger, gone at the axis
+                mesh.colored_vertex(egui::pos2(pt.x, plot.bottom()), Color32::TRANSPARENT);
+                if j > 0 {
+                    let b = (j as u32 - 1) * 2;
+                    mesh.add_triangle(b, b + 1, b + 2);
+                    mesh.add_triangle(b + 1, b + 2, b + 3);
+                }
+            }
+            inside.add(mesh);
+        }
+        inside.add(egui::Shape::line(pts, Stroke::new(if i == 0 { 2.0 } else { 1.5 }, l.ink)));
     }
     if let Some(at) = resp.hover_pos() && plot.x_range().contains(at.x) {
         let ago = (plot.right() - at.x) / plot.width() * span;
-        if let Some(v) = vals.iter().min_by(|a, b| (a.0 - ago).abs().total_cmp(&(b.0 - ago).abs())) && (v.0 - ago).abs() < 2.0 {
-            let c = spot(*v);
-            p.vline(c.x, plot.y_range(), Stroke::new(1.0, LINE_HI));
+        let near = |l: &Line| l.vals.iter().copied().min_by(|a, b| (a.0 - ago).abs().total_cmp(&(b.0 - ago).abs())).filter(|v| (v.0 - ago).abs() < 2.0);
+        let mut say = String::new();
+        for l in lines {
+            let Some(v) = near(l) else { continue };
+            let c = spot(v);
+            if say.is_empty() {
+                p.vline(c.x, plot.y_range(), Stroke::new(1.0, LINE_HI));
+                say = if v.0 < 1.5 { "Now".to_string() } else { format!("{:.0} s ago", v.0) };
+            }
             p.circle_filled(c, 6.0, CARD);
-            p.circle_filled(c, 4.0, ink);
-            resp.on_hover_text_at_pointer(format!("{name} {:.0}%, {}", v.1 * 100.0, if v.0 < 1.5 { "now".to_string() } else { format!("{:.0} s ago", v.0) }));
+            p.circle_filled(c, 4.0, l.ink);
+            say += &format!("\n{} {:.0}%", l.name, v.1 * 100.0);
+        }
+        if !say.is_empty() {
+            resp.on_hover_text_at_pointer(say);
         }
     }
+}
+
+/// A smooth line through every reading that never goes past one (a monotone curve), so a peak on it is a real one.
+fn curve(pts: &[Pos2]) -> Vec<Pos2> {
+    if pts.len() < 3 {
+        return pts.to_vec();
+    }
+    let slope: Vec<f32> = pts.windows(2).map(|w| if w[1].x - w[0].x > 0.01 { (w[1].y - w[0].y) / (w[1].x - w[0].x) } else { 0.0 }).collect();
+    let lean = |i: usize| match (i.checked_sub(1).and_then(|i| slope.get(i)), slope.get(i)) {
+        (Some(a), Some(b)) if a * b > 0.0 => 2.0 * a * b / (a + b),
+        _ => 0.0,   // flat at a peak, a dip and both ends
+    };
+    let mut out = vec![pts[0]];
+    for i in 0..pts.len() - 1 {
+        let (a, b, w) = (pts[i], pts[i + 1], pts[i + 1].x - pts[i].x);
+        for step in 1..=6 {
+            let t = step as f32 / 6.0;
+            let (t2, t3) = (t * t, t * t * t);
+            let y = (2.0 * t3 - 3.0 * t2 + 1.0) * a.y + (t3 - 2.0 * t2 + t) * w * lean(i) + (3.0 * t2 - 2.0 * t3) * b.y + (t3 - t2) * w * lean(i + 1);
+            out.push(egui::pos2(a.x + w * t, y));
+        }
+    }
+    out
 }
 
 /// One of a few choices, one under the other: a circle, its name, and what it does.
@@ -367,7 +440,7 @@ pub fn choice(ui: &mut Ui, title: &str, note: &str, picked: bool) -> egui::Respo
     let hover = ctx.animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
     let on = ctx.animate_bool_with_time(resp.id.with("on"), picked, dur(0.16));
     let p = ui.painter();
-    p.rect_filled(rect.expand2(vec2(10.0, 0.0)), 14.0, CARD_HI.gamma_multiply((hover * 0.6).max(on)));
+    p.rect_filled(rect.expand2(vec2(10.0, 0.0)), 10.0, CARD_HI.gamma_multiply((hover * 0.6).max(on)));
     let c = rect.left_top() + vec2(11.0, 21.0);
     p.circle_stroke(c, 9.0, Stroke::new(1.5, LINE_HI.lerp_to_gamma(TEXT, on)));
     p.circle_filled(c, 5.0 * on, TEXT);
@@ -392,28 +465,27 @@ pub fn card<R>(ui: &mut Ui, title: &str, note: &str, body: impl FnOnce(&mut Ui) 
     card_with(ui, title, note, |_| {}, body)
 }
 
-/// `card` with something at the right of its title. No box around it: a section on the page, its title over a
-/// hairline, like a desktop app's group, so the page doesn't read as a stack of identical cards.
+/// `card` with something at the right of its title.
 pub fn card_with<R>(ui: &mut Ui, title: &str, note: &str, right: impl FnOnce(&mut Ui), body: impl FnOnce(&mut Ui) -> R) -> R {
-    let r = ui.vertical(|ui| {
+    let r = Frame::new().fill(CARD).stroke(Stroke::new(1.0, EDGE)).corner_radius(CornerRadius::same(ROUND)).inner_margin(Margin::symmetric(PAD as i8 - 1, 17)).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.spacing_mut().item_spacing.y = 4.0;
         if !title.is_empty() {
-            let row = ui.horizontal(|ui| {
+            ui.horizontal(|ui| {
                 ui.set_min_height(30.0);
-                ui.label(heading(title, 15.0).color(TEXT));
-                if !note.is_empty() {
-                    ui.add_space(4.0);
-                    ui.add(egui::Label::new(RichText::new(note).size(12.5).color(FAINT)).truncate());
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), right);
-            }).response.rect;
-            ui.painter().hline(row.x_range(), row.bottom() + 6.0, Stroke::new(1.0, LINE));
-            ui.add_space(12.0);
+                ui.label(heading(title, 16.0).color(TEXT));
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    right(ui);
+                    if !note.is_empty() {
+                        ui.add(egui::Label::new(RichText::new(note).font(mono(11.5)).color(FAINT)).truncate());
+                    }
+                });
+            });
+            ui.add_space(8.0);
         }
         body(ui)
     });
-    ui.add_space(26.0);
+    ui.add_space(GAP - 6.0);
     r.inner
 }
 
@@ -439,29 +511,40 @@ fn words(ui: &mut Ui, kind: Icon, label: &str, note: &str, room: f32) -> egui::I
     }).inner
 }
 
-const ROW: Margin = Margin { left: 0, right: 0, top: 9, bottom: 9 };
+const ROW: Margin = Margin { left: 0, right: 0, top: 11, bottom: 11 };
+
+/// A line over the setting at `r` when another one ends right above it, so each reads as its own row.
+fn line_between(ui: &Ui, r: egui::Rect) {
+    let key = egui::Id::unique("last-row");
+    if let Some(last) = ui.data(|d| d.get_temp::<egui::Rect>(key)) && (last.left() - r.left()).abs() < 1.0 && (0.0..8.0).contains(&(r.top() - last.bottom())) {
+        ui.painter().hline(r.x_range(), (r.top() + last.bottom()) / 2.0, Stroke::new(1.0, LINE));
+    }
+    ui.data_mut(|d| d.insert_temp(key, r));
+}
 
 /// One setting: icon, label and note on the left, its control on the right.
 /// The control gets the label's id for `labelled_by`, so screen readers name it.
 pub fn row(ui: &mut Ui, kind: Icon, label: &str, note: &str, control: impl FnOnce(&mut Ui, egui::Id)) {
-    Frame::new().inner_margin(ROW).show(ui, |ui| {
+    let r = Frame::new().inner_margin(ROW).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.set_min_height(40.0);
+            ui.set_min_height(34.0);
             let id = words(ui, kind, label, note, 180.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| control(ui, id));
         });
     });
+    line_between(ui, r.response.rect);
 }
 
 /// A setting with more controls than fit beside its text: the controls in a line under it.
 pub fn stack_row(ui: &mut Ui, kind: Icon, label: &str, note: &str, controls: impl FnOnce(&mut Ui, egui::Id)) {
-    Frame::new().inner_margin(ROW).show(ui, |ui| {
+    let r = Frame::new().inner_margin(ROW).show(ui, |ui| {
         ui.set_width(ui.available_width());
         let id = ui.horizontal(|ui| words(ui, kind, label, note, 0.0)).inner;
         ui.add_space(6.0);
         controls(ui, id);
     });
+    line_between(ui, r.response.rect);
 }
 
 /// A setting with an on/off switch where the whole row is the button (Fitts's law: a big target). Returns
@@ -472,13 +555,14 @@ pub fn switch_row(ui: &mut Ui, kind: Icon, label: &str, note: &str, on: &mut boo
     let r = Frame::new().inner_margin(ROW).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.horizontal(|ui| {
-            ui.set_min_height(40.0);
+            ui.set_min_height(34.0);
             words(ui, kind, label, note, 64.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 knob = ui.allocate_exact_size(SWITCH, Sense::hover()).0;
             });
         });
     });
+    line_between(ui, r.response.rect);
     switch_under(ui, bg, r.response.rect, r.response.rect.expand2(vec2(10.0, 0.0)), knob, label, on)
 }
 
@@ -509,7 +593,7 @@ fn paint_switch(ui: &Ui, rect: egui::Rect, on: bool, pressed: bool, id: egui::Id
     let p = ui.painter();
     let dim = if ui.is_enabled() { 1.0 } else { 0.4 };
     p.rect_filled(rect, r, TRACK.lerp_to_gamma(ACCENT, fill).gamma_multiply(dim));
-    p.rect_stroke(rect, r, Stroke::new(1.0, PICKED_EDGE.lerp_to_gamma(ACCENT, fill).gamma_multiply(dim)), egui::StrokeKind::Inside);   // the edge keeps an off switch 3:1
+    p.rect_stroke(rect, r, Stroke::new(1.0, OFF.lerp_to_gamma(ACCENT, fill).gamma_multiply(dim)), egui::StrokeKind::Inside);   // the edge keeps an off switch 3:1
     let travel = (t.clamp(0.0, 1.0) * std::f32::consts::PI).sin();   // biggest mid-way
     let kr = r - 3.0 - press;
     let (w, h) = (kr * (1.0 + 0.35 * travel), kr * (1.0 - 0.1 * travel));
@@ -526,7 +610,7 @@ pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, label: egui::Id, value: &mut 
 fn pills<T: PartialEq + Copy>(ui: &mut Ui, label: egui::Id, value: &mut T, options: &[(T, &str)], role: egui::Role) -> bool {
     let font = semi_font(12.5);
     let widths: Vec<f32> = options.iter().map(|(_, l)| ui.painter().layout_no_wrap(l.to_string(), font.clone(), TEXT).size().x + 22.0).collect();
-    let (rect, _) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 6.0, 32.0), Sense::hover());
+    let (rect, _) = ui.allocate_exact_size(vec2(widths.iter().sum::<f32>() + 6.0, 34.0), Sense::hover());
     let p = ui.painter().clone();
     p.rect_filled(rect, SMALL_ROUND, CONTROL);
     p.rect_stroke(rect, SMALL_ROUND, Stroke::new(1.0, CONTROL_EDGE), egui::StrokeKind::Inside);
@@ -554,7 +638,7 @@ fn pills<T: PartialEq + Copy>(ui: &mut Ui, label: egui::Id, value: &mut T, optio
         let left = ui.ctx().animate_value_with_time(id.with("l"), cell.left(), dur(0.18));
         let width = ui.ctx().animate_value_with_time(id.with("w"), cell.width(), dur(0.18));
         let r = egui::Rect::from_min_size(egui::pos2(left, cell.top()), vec2(width, cell.height()));
-        p.rect_filled(r, 3.0, if ui.is_enabled() { ACCENT } else { CONTROL_HI });
+        p.rect_filled(r, 7.0, if ui.is_enabled() { ACCENT } else { CONTROL_HI });
     }
     for (cell, l, hovered) in cells {
         let on = picked_at == Some(cell);
@@ -582,7 +666,7 @@ pub fn number_box(ui: &mut Ui, label: egui::Id, value: &mut u32, max: u32, unit:
     }
 }
 
-/// A dropdown's thin down chevron, in place of egui's filled triangle (Doze's).
+/// A dropdown's thin down chevron, in place of egui's filled triangle.
 fn chevron(ui: &Ui, rect: egui::Rect, visuals: &egui::style::WidgetVisuals, _open: bool) {
     let c = rect.center();
     let pts = vec![c + vec2(-4.0, -2.0), c + vec2(0.0, 2.0), c + vec2(4.0, -2.0)];
@@ -620,9 +704,9 @@ pub fn button(ui: &mut Ui, kind: Option<Icon>, text: &str, busy: bool, primary: 
 fn paint_button(ui: &mut Ui, kind: Option<Icon>, text: &str, busy: bool, (fill, ink): (Color32, Color32)) -> egui::Response {
     let enabled = ui.is_enabled();
     let (fill, ink) = if enabled { (fill, ink) } else { (CONTROL, TEXT) };   // egui fades it
-    let galley = ui.painter().layout_no_wrap(text.to_string(), semi_font(12.5), ink);
+    let galley = ui.painter().layout_no_wrap(text.to_string(), semi_font(13.0), ink);
     let lead = if kind.is_some() || busy { 23.0 } else { 0.0 };
-    let (rect, resp) = ui.allocate_exact_size(vec2((galley.size().x + lead + 26.0).max(64.0), 32.0), Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(vec2((galley.size().x + lead + 30.0).max(68.0), 36.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, enabled, text));
     let ctx = ui.ctx();
     let press = ctx.animate_bool_with_time(resp.id.with("press"), resp.is_pointer_button_down_on(), dur(0.07));
@@ -648,7 +732,7 @@ pub fn more_menu(ui: &mut Ui, label: &str, body: impl FnOnce(&mut Ui)) {
     let (rect, resp) = ui.allocate_exact_size(vec2(38.0, 38.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
     let open = egui::Popup::is_id_open(ui.ctx(), egui::Popup::default_response_id(&resp));
-    ui.painter().circle_filled(rect.center(), 19.0, if resp.hovered() || open { CONTROL_HI } else { CARD_HI });
+    ui.painter().rect_filled(rect.shrink(1.0), SMALL_ROUND, if resp.hovered() || open { CONTROL_HI } else { CONTROL });
     icon(ui.painter(), Icon::More, rect.center(), 18.0, TEXT);
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
     egui::Popup::menu(&resp).align(egui::RectAlign::BOTTOM_END).show(|ui| {
@@ -663,7 +747,7 @@ pub fn menu_item(ui: &mut Ui, kind: Icon, text: &str) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), 38.0), Sense::click());
     resp.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), text));
     if resp.hovered() {
-        ui.painter().rect_filled(rect, 12.0, CONTROL_HI);
+        ui.painter().rect_filled(rect, 8.0, CONTROL_HI);
     }
     icon(ui.painter(), kind, egui::pos2(rect.left() + 18.0, rect.center().y), 18.0, TEXT);
     ui.painter().text(egui::pos2(rect.left() + 38.0, rect.center().y), egui::Align2::LEFT_CENTER, text, egui::FontId::proportional(14.0), TEXT);
@@ -707,18 +791,18 @@ pub fn avatar(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, size: 
 pub fn style(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
     for (name, bytes) in [
-        ("dm", &include_bytes!("../assets/fonts/DMSans-Regular.ttf")[..]), ("dm-semi", &include_bytes!("../assets/fonts/DMSans-SemiBold.ttf")[..]),
-        ("dm-bold", &include_bytes!("../assets/fonts/DMSans-Bold.ttf")[..]), ("icons", &include_bytes!("../assets/fonts/Phosphor.ttf")[..]),
+        ("geist", &include_bytes!("../assets/fonts/Geist-Regular.ttf")[..]), ("geist-medium", &include_bytes!("../assets/fonts/Geist-Medium.ttf")[..]),
+        ("geist-mono", &include_bytes!("../assets/fonts/GeistMono-Regular.ttf")[..]), ("icons", &include_bytes!("../assets/fonts/Phosphor.ttf")[..]),
         ("icons-solid", &include_bytes!("../assets/fonts/PhosphorFill.ttf")[..]),   // the pages, for the chosen one
     ] {
         fonts.font_data.insert(name.into(), Arc::new(egui::FontData::from_static(bytes)));
     }
     let rest = fonts.families.entry(FontFamily::Proportional).or_default();
-    rest.insert(0, "dm".into());
-    let rest = rest[1..].to_vec();   // egui's own fonts, for letters DM Sans doesn't have
-    fonts.families.insert(FontFamily::Name("medium".into()), [vec!["dm-semi".into()], rest.clone()].concat());
-    fonts.families.insert(FontFamily::Name("semi".into()), [vec!["dm-semi".into()], rest.clone()].concat());
-    fonts.families.insert(FontFamily::Name("bold".into()), [vec!["dm-bold".into()], rest].concat());
+    rest.insert(0, "geist".into());
+    let rest = rest[1..].to_vec();   // egui's own fonts, for letters Geist doesn't have
+    fonts.families.insert(FontFamily::Name("medium".into()), [vec!["geist-medium".into()], rest.clone()].concat());
+    fonts.families.insert(FontFamily::Name("semi".into()), [vec!["geist-medium".into()], rest.clone()].concat());
+    fonts.families.insert(FontFamily::Name("mono".into()), [vec!["geist-mono".into()], rest].concat());
     fonts.families.insert(FontFamily::Name("icons".into()), vec!["icons".into()]);
     fonts.families.insert(FontFamily::Name("icons-solid".into()), vec!["icons-solid".into()]);
     ctx.set_missing_glyph_policy(egui::epaint::text::MissingGlyphPolicy::Tofu);
@@ -737,7 +821,7 @@ pub fn style(ctx: &egui::Context) {
     v.popup_shadow = egui::Shadow { offset: [0, 8], blur: 24, spread: 0, color: Color32::from_black_alpha(160) };
     v.window_fill = CONTROL;
     v.window_stroke = Stroke::new(1.0, EDGE);
-    v.menu_corner_radius = CornerRadius::same(8);
+    v.menu_corner_radius = CornerRadius::same(12);
     v.override_text_color = Some(TEXT);
     v.extreme_bg_color = CONTROL;   // text boxes
     v.selection.bg_fill = Color32::from_rgb(70, 70, 70);
@@ -759,4 +843,17 @@ pub fn style(ctx: &egui::Context) {
         s.text_styles.insert(egui::TextStyle::Body, egui::FontId::proportional(13.5));
         s.text_styles.insert(egui::TextStyle::Button, egui::FontId::proportional(13.0));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pos2, curve};
+
+    #[test]
+    fn the_curve_meets_every_reading_and_never_passes_one() {
+        let pts = [(0.0, 5.0), (1.0, 5.0), (2.0, 90.0), (3.0, 88.0), (4.0, 10.0)].map(|(x, y)| Pos2::new(x, y));
+        let c = curve(&pts);
+        assert!(pts.iter().all(|p| c.iter().any(|q| (*p - *q).length() < 0.001)));
+        assert!(c.iter().all(|q| (4.999..=90.001).contains(&q.y)));
+    }
 }

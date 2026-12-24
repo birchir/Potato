@@ -2907,7 +2907,7 @@ dependencies = [
 
 [[package]]
 name = "potato"
-version = "1.8.3"
+version = "1.9.1"
 dependencies = [
  "ab_glyph",
  "eframe",
