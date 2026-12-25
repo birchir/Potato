@@ -249,7 +249,7 @@ fn click_and_type_everywhere() {
     steps(&mut h, 30);
     assert_eq!((saved()["helperCores"].as_u64(), saved()["trimMinutes"].as_u64()), (Some(0), Some(5)), "Optimize Now frees RAM every 5 min and leaves the cores alone");
     let p = potato::power::read();
-    assert!(p.high_performance && p.smooth_rdp && p.fast_startup_off && !p.boost_off, "and applied every power setting that can't slow Roblox down");
+    assert!(p.high_performance && p.smooth_rdp && p.fast_startup_off && !p.boost_off, "and applied every power setting but the optional one");
     assert!(!p.updates_off, "but never stops Windows Updates by itself");
     assert!(h.query_by_label("Your PC is fully optimized").is_some());
     h.get_by_role_and_label(Role::Switch, "High Performance Power Plan").click();
@@ -257,8 +257,8 @@ fn click_and_type_everywhere() {
     assert!(!potato::power::read().high_performance, "its switch puts the power plan back");
     h.get_by_role_and_label(Role::Switch, "Turn Off CPU Boost").click();
     steps(&mut h, 30);
-    assert!(h.query_all_by_label("Lowers Performance").count() >= 2, "CPU Boost and the RDP cores say they lower performance");
-    assert!(potato::power::read().boost_off, "the ones that can lower performance still have their own switch");
+    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "only Turn Off CPU Boost leaves the PC able to run less");
+    assert!(potato::power::read().boost_off, "the optional ones still have their own switch");
     save(&mut h, "performance-optimize");
     h.get_by_role_and_label(Role::Tab, "Windows").click();
     steps(&mut h, 4);
@@ -269,7 +269,7 @@ fn click_and_type_everywhere() {
     save(&mut h, "performance-windows");
     h.get_by_role_and_label(Role::Tab, "Fine Tune").click();
     steps(&mut h, 4);
-    assert!(h.query_all_by_label("Lowers Performance").count() >= 3, "each setting that slows Roblox down says so");
+    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 0, "limits on Roblox free the PC up, so they have no tag");
     h.get_by_label("Cores For RDPs And Macros").scroll_to_me();
     steps(&mut h, 20);
     h.get_by_label("Cores For RDPs And Macros").click();
@@ -284,6 +284,7 @@ fn click_and_type_everywhere() {
     steps(&mut h, 6);
     h.get_by_role_and_label(Role::Tab, "Lag And Picture").click();
     steps(&mut h, 4);
+    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "60 FPS In RDPs uses more CPU");
     h.get_by_role_and_label(Role::Switch, "60 FPS In RDPs").click();
     steps(&mut h, 30);
     assert!(h.query_by_label_contains("Reconnect Your RDPs").is_some(), "a switch changes Windows");

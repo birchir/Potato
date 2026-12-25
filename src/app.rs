@@ -531,21 +531,19 @@ fn split(ui: &mut Ui) {
     ui.add_space(10.0);
 }
 
-/// The CPU settings of a Windows account or of one Roblox account.
-/// Over the settings that slow Roblox down to save the PC, always last, so nobody turns one on by accident.
-const SLOWER: &str = "Can Lower Performance";
-
-fn slower_title(ui: &mut Ui) {
-    ui.label(semi(SLOWER, 15.0).color(TEXT));
+/// Over the settings that hold Roblox back so the PC can run more, always last, so nobody turns one on by accident.
+fn limits_title(ui: &mut Ui) {
+    ui.label(semi("Limit This Roblox", 15.0).color(TEXT));
     ui.label(small("These slow this Roblox down to leave more for the rest of your PC"));
 }
 
+/// The CPU settings of a Windows account or of one Roblox account.
 fn cpu_rows(ui: &mut Ui, a: &mut crate::config::Account) {
-    row(ui, Icon::Trend, "Priority", "Lowers Performance: Lower and Low make Roblox wait for the rest of your PC", |ui, id| {
+    row(ui, Icon::Trend, "Priority", "Lower and Low make Roblox wait for the rest of your PC", |ui, id| {
         segmented(ui, id, &mut a.priority, &Priority::ALL.map(|p| (p, p.label())));
     });
-    row(ui, Icon::Chip, "Max CPU", "Lowers Performance: The most of your PC's CPU Roblox can use. Empty for no limit", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
-    switch_row(ui, Icon::Leaf, "Efficiency Mode", "Lowers Performance: Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
+    row(ui, Icon::Chip, "Max CPU", "The most of your PC's CPU Roblox can use. Empty for no limit", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
+    switch_row(ui, Icon::Leaf, "Efficiency Mode", "Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
 }
 
 /// What a page says when it has nothing to list.

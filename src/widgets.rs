@@ -497,7 +497,8 @@ pub fn lead_icon(ui: &mut Ui, kind: Icon, size: f32) {
     icon(ui.painter(), kind, r.center(), size, if ui.is_enabled() { FAINT } else { OFF });
 }
 
-/// Starts the note of a setting that makes Roblox or the PC slower: it shows as a red tag beside the setting's name.
+/// Starts the note of a setting that leaves the PC able to run less, or makes it or Potato use more CPU or RAM: it shows
+/// as a red tag beside the setting's name. Not for a limit on Roblox: that frees the PC up.
 pub const LOWERS: &str = "Lowers Performance: ";
 
 /// The left of a setting: its icon, then its label over its note. `room` is kept clear for the control, so the note

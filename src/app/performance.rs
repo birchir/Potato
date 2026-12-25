@@ -17,16 +17,16 @@ impl App {
             (p.smooth_rdp, Icon::Desktop, "Smoother RDPs", "Fixes laggy, low FPS RDPs: medium picture quality and a steadier connection. Open RDPs need to reconnect", Fix::Power(Item::SmoothRdp)),
             (p.fast_startup_off, Icon::Power, "Turn Off Fast Startup", "Shutting down really shuts down, so your PC starts fresh every time", Fix::Power(Item::FastStartupOff)),
         ];
-        // not part of Optimize Now: they help some PCs and slow others down
-        let slower = [
-            (e.config.helper_cores > 0, Icon::Chip, "Separate CPU Cores For RDPs", "Lowers Performance: RDPs and macros get the last 2 cores, so Roblox has 2 fewer. Good with lots of alts open", Fix::HelperCores),
-            (p.boost_off, Icon::Cool, "Turn Off CPU Boost", "Lowers Performance: Your whole PC runs slower to stay cooler. Only turn it on if your PC overheats", Fix::Power(Item::BoostOff)),
+        // not part of Optimize Now: they only help some PCs
+        let optional = [
+            (e.config.helper_cores > 0, Icon::Chip, "Separate CPU Cores For RDPs", "RDPs and macros get the last 2 cores, so Roblox has 2 fewer. Good with lots of alts open", Fix::HelperCores),
+            (p.boost_off, Icon::Cool, "Turn Off CPU Boost", "Lowers Performance: Your PC can run less, but stays cooler. Only turn it on if your PC overheats", Fix::Power(Item::BoostOff)),
         ];
         let done = items.iter().filter(|i| i.0).count();
         let mut run: Vec<(&Fix, bool)> = Vec::new();
         page_head(ui, "Performance", "Make the whole PC lighter", |ui| {
             ui.add_enabled_ui(done < items.len() && busy.is_none() && power.is_some(), |ui| {
-                if button(ui, Some(Icon::Bolt), "Optimize Now", busy == Some("power"), true).on_hover_text("Turns on everything under Optimize, but nothing under Can Lower Performance").clicked() {
+                if button(ui, Some(Icon::Bolt), "Optimize Now", busy == Some("power"), true).on_hover_text("Turns on everything under Optimize, but nothing under Optional").clicked() {
                     run = items.iter().filter(|i| !i.0).map(|i| (&i.4, true)).collect();
                 }
             });
@@ -36,7 +36,7 @@ impl App {
         match section {
             0 => {
                 let note = if done == items.len() { "Your PC is fully optimized".to_string() } else { format!("{done} of {} on", items.len()) };
-                for (title, note, list) in [("Optimize", note.as_str(), &items[..]), (SLOWER, "Optimize Now leaves these alone", &slower[..])] {
+                for (title, note, list) in [("Optimize", note.as_str(), &items[..]), ("Optional", "Optimize Now leaves these alone", &optional[..])] {
                     card(ui, title, note, |ui| {
                         for (on, kind, title, note, fix) in list {
                             let waiting = matches!(fix, Fix::Power(_)) && (power.is_none() || busy.is_some());
@@ -67,7 +67,7 @@ impl App {
         }
     }
 
-    /// The settings to fine-tune: RAM and restarts, then the limits that can slow Roblox down.
+    /// The settings to fine-tune: RAM and restarts, then what Roblox may use.
     fn fine_tune(&mut self, ui: &mut Ui, e: &mut Engine) {
         let cores = e.cores as u32;
         let trim_note = match e.last_trim_freed {
@@ -122,13 +122,13 @@ impl App {
                 }
             });
         });
-        card(ui, SLOWER, &format!("Limits what Roblox can use. This PC has {cores} CPU cores"), |ui| {
+        card(ui, "Limit Roblox", &format!("Leaves more for the rest of your PC. This PC has {cores} CPU cores"), |ui| {
             let list: Vec<(u32, String)> = [0, 1, 2, 3, 4, 6, 8].into_iter().filter(|n| *n <= cores).map(|n| (n, off_or(n, &|n| format!("{n} Each")))).collect();
-            row(ui, Icon::Chip, "Cores For Each Roblox", "Lowers Performance: Each Roblox can only use this many cores. Good with lots of Robloxes open, bad with one", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
+            row(ui, Icon::Chip, "Cores For Each Roblox", "Each Roblox can only use this many cores. Good with lots of Robloxes open, bad with one", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
             let list: Vec<(u32, String)> = [0, 2, 3].into_iter().filter(|n| *n < cores).map(|n| (n, off_or(n, &|n| format!("Last {n} Cores")))).collect();
-            row(ui, Icon::Desktop, "Cores For RDPs And Macros", "Lowers Performance: Roblox can't use these cores. They're kept for RDPs and AutoHotkey",
+            row(ui, Icon::Desktop, "Cores For RDPs And Macros", "Roblox can't use these cores. They're kept for RDPs and AutoHotkey",
                 |ui, id| { dropdown(ui, "helper-cores", id, &mut c.helper_cores, &list); });
-            row(ui, Icon::Upload, "Limit Roblox's Upload Speed", "Lowers Performance: Too low makes Roblox lag. Only for slow internet. Empty for no limit", |ui, id| {
+            row(ui, Icon::Upload, "Limit Roblox's Upload Speed", "Too low makes Roblox lag. Only for slow internet. Empty for no limit", |ui, id| {
                 number_box(ui, id, &mut c.upload_kbps, 1_000_000, "kbit/s", "None");
             });
         });

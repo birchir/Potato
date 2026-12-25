@@ -240,7 +240,7 @@ impl App {
                     change = Some((crate::rdp::Setting::TcpOnly, tcp.then_some(1)));
                 }
                 let mut fps = r.fps60;
-                if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Windows caps RDPs at 30 FPS. 60 looks smoother but uses more CPU. Restart the PC to use it", &mut fps) {
+                if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Lowers Performance: Every RDP uses more CPU. Windows caps them at 30 FPS, and 60 looks smoother. Restart the PC to use it", &mut fps) {
                     change = Some((crate::rdp::Setting::Fps60, fps.then_some(15)));
                 }
                 row(ui, Icon::Picture, "Picture Quality", "Lower uses less CPU for every RDP", |ui, id| {

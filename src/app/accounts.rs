@@ -264,8 +264,8 @@ impl App {
                 a.max_clients = 0;
             }
             split(ui);
-            slower_title(ui);
-            row(ui, Icon::Video, "FPS Cap", "Lowers Performance: The most FPS Roblox can reach. Empty for no cap", |ui, id| {
+            limits_title(ui);
+            row(ui, Icon::Video, "FPS Cap", "The most FPS Roblox can reach. Empty for no cap", |ui, id| {
                 let text = self.fps_text.entry(sid.to_string()).or_insert_with(|| a.plan.fps_cap.map_or(String::new(), |f| f.to_string()));
                 ui.label(RichText::new("FPS").color(FAINT));
                 let r = ui.add(egui::TextEdit::singleline(text).desired_width(64.0).hint_text("No Cap").align(egui::Align2::CENTER_CENTER)).labelled_by(id);
@@ -319,7 +319,7 @@ impl App {
         });
         split(ui);
         ui.add_enabled_ui(own && a.on, |ui| {
-            slower_title(ui);
+            limits_title(ui);
             cpu_rows(ui, &mut a);
         });
         split(ui);
