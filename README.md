@@ -7,11 +7,11 @@
 <p align="center"><b>Run more for less.</b></p>
 
 <p align="center">
-  <a href="https://github.com/birchir/potato/releases/latest"><img src="https://img.shields.io/github/v/release/birchir/potato?style=flat-square&color=D9A35B&label=release" alt="Latest release"></a>
-  <a href="https://github.com/birchir/potato/releases"><img src="https://img.shields.io/github/downloads/birchir/potato/total?style=flat-square&color=D9A35B&label=downloads" alt="Downloads"></a>
-  <a href="https://github.com/birchir/potato/stargazers"><img src="https://img.shields.io/github/stars/birchir/potato?style=flat-square&color=D9A35B&label=stars" alt="GitHub stars"></a>
-  <img src="https://img.shields.io/badge/Windows-10%20%7C%2011-555?style=flat-square" alt="Windows 10 and 11">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-555?style=flat-square" alt="MIT license"></a>
+  <a href="https://github.com/birchir/potato/releases/latest"><img src="https://flat.badgen.net/github/release/birchir/Potato?color=D9A35B" alt="Latest release"></a>
+  <a href="https://github.com/birchir/potato/releases"><img src="https://flat.badgen.net/github/assets-dl/birchir/Potato?color=D9A35B&label=latest%20downloads" alt="Downloads of the latest version"></a>
+  <a href="https://github.com/birchir/potato/stargazers"><img src="https://flat.badgen.net/github/stars/birchir/Potato?color=D9A35B" alt="GitHub stars"></a>
+  <img src="https://flat.badgen.net/static/Windows/10%20%7C%2011/555" alt="Windows 10 and 11">
+  <a href="LICENSE"><img src="https://flat.badgen.net/static/license/MIT/555" alt="MIT license"></a>
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@
 </p>
 
 <p align="center">
-  <a href="https://youtu.be/60MhHW1o3L8"><img src="assets/trailer.jpg" width="820" alt="Watch the Potato trailer on YouTube"></a>
+  <a href="https://youtu.be/60MhHW1o3L8"><img src="assets/thumbnail.jpg" width="820" alt="Watch the Potato trailer on YouTube"></a>
 </p>
 
 <p align="center">
