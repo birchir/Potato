@@ -4,7 +4,7 @@
 
 <h1 align="center">Potato</h1>
 
-<p align="center"><b>Run more Roblox on one PC.</b></p>
+<p align="center"><b>Run more for less.</b></p>
 
 <p align="center">
   <a href="https://github.com/birchir/potato/releases/latest"><img src="https://img.shields.io/github/v/release/birchir/potato?style=flat-square&color=D9A35B&label=release" alt="Latest release"></a>
