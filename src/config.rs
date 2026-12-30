@@ -44,6 +44,8 @@ pub struct Account {
     pub priority: Priority,
     /// Windows 11 Efficiency Mode
     pub efficiency: bool,
+    /// Windows ignores Roblox asking to be woken every millisecond (Windows 11 only)
+    pub fewer_wakeups: bool,
     /// keep only this many Roblox clients, the newest; older ones are closed (0 = off)
     pub max_clients: u32,
     /// let several Roblox clients run at once in this account's login (its helper holds Roblox's one-client lock)
@@ -113,6 +115,7 @@ impl Default for Account {
             plan: Plan { lowest_graphics: true, fps_cap: Some(30), ultra_low: false, maximized: true },
             priority: Priority::Normal,
             efficiency: false,
+            fewer_wakeups: false,
             max_clients: 0,
             multi_roblox: false,
             mute: false,
@@ -154,6 +157,8 @@ pub struct Config {
     pub rdp_wide: Vec<String>,
     /// Remote Desktop accounts that open at 1920x1080 (full HD)
     pub rdp_full: Vec<String>,
+    /// Lighter RDPs (light.rs): alts' own Windows runs less, and its idle RAM is freed
+    pub light_rdps: bool,
     /// turn the PC off at this time each day, "HH:MM" (empty = never)
     pub shutdown_at: String,
     /// a Windows notification each time a trim or clean frees RAM
@@ -180,7 +185,7 @@ impl Discord {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(), rdp_full: Vec::new(),
+            accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(), rdp_full: Vec::new(), light_rdps: false,
             shutdown_at: String::new(), notify: true, discord: Discord { webhook: String::new(), screenshots: true },
         }
     }
@@ -220,12 +225,12 @@ impl Config {
     pub fn to_json(&self) -> String {
         let accounts: serde_json::Map<String, Value> = self.accounts.iter().map(|(sid, a)| (sid.clone(), json!({
             "on": a.on, "lowestGraphics": a.plan.lowest_graphics, "fpsCap": a.plan.fps_cap, "ultraLow": a.plan.ultra_low,
-            "maximized": a.plan.maximized, "priority": a.priority.key(), "efficiency": a.efficiency, "maxClients": a.max_clients, "multiRoblox": a.multi_roblox,
+            "maximized": a.plan.maximized, "priority": a.priority.key(), "efficiency": a.efficiency, "fewerWakeups": a.fewer_wakeups, "maxClients": a.max_clients, "multiRoblox": a.multi_roblox,
             "mute": a.mute, "cpuLimit": a.cpu_limit, "ramLimitMb": a.ram_limit_mb, "rejoinCrashed": a.rejoin_crashed,
         }))).collect();
         serde_json::to_string_pretty(&json!({
             "accounts": accounts, "coresPerClient": self.cores_per_client, "helperCores": self.helper_cores, "trimMinutes": self.trim_minutes, "cleanAbove": self.clean_above,
-            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "rdpFull": self.rdp_full, "shutdownAt": self.shutdown_at, "notify": self.notify,
+            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "rdpFull": self.rdp_full, "lightRdps": self.light_rdps, "shutdownAt": self.shutdown_at, "notify": self.notify,
             "discord": { "webhook": self.discord.webhook, "screenshots": self.discord.screenshots },
         }))
         .unwrap()
@@ -250,6 +255,7 @@ impl Config {
                 },
                 priority: Priority::ALL.into_iter().find(|p| a["priority"].as_str() == Some(p.key())).unwrap_or(base.priority),
                 efficiency: flag("efficiency", base.efficiency),
+                fewer_wakeups: flag("fewerWakeups", base.fewer_wakeups),
                 max_clients: num(&a["maxClients"], 0),
                 multi_roblox: flag("multiRoblox", base.multi_roblox),
                 mute: flag("mute", base.mute),
@@ -273,6 +279,7 @@ impl Config {
             rdp_startup_user: v["rdpStartupUser"].as_str().unwrap_or_default().to_string(),
             rdp_wide: names(&v["rdpWide"]),
             rdp_full: names(&v["rdpFull"]),
+            light_rdps: v["lightRdps"].as_bool().unwrap_or(d.light_rdps),
             shutdown_at: v["shutdownAt"].as_str().and_then(parse_time).map(format_time).unwrap_or_default(),
             notify: v["notify"].as_bool().unwrap_or(d.notify),
             discord: Discord {
@@ -420,6 +427,7 @@ mod tests {
         c.account_mut("S-1-5-21-4").cpu_limit = 25;
         c.account_mut("S-1-5-21-4").ram_limit_mb = 2500;
         c.account_mut("S-1-5-21-4").rejoin_crashed = true;
+        c.account_mut("S-1-5-21-4").fewer_wakeups = true;
         c.account_mut("S-1-5-21-1").plan.ultra_low = true;
         c.account_mut("S-1-5-21-1").priority = Priority::Idle;
         c.account_mut("S-1-5-21-2").plan.fps_cap = None;
@@ -431,6 +439,9 @@ mod tests {
         assert_eq!((c.rdp_wide.len(), c.rdp_size("Alt2")), (0, (1920, 1080)));
         c.set_rdp_size("Alt2", (1366, 768));
         assert_eq!(c.rdp_size("Alt2"), (1366, 768));
+        c.light_rdps = true;
+        let c = Config::from_json(&c.to_json());
+        assert!(c.light_rdps);
     }
 
     #[test]

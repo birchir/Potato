@@ -112,11 +112,18 @@ fn draw_the_window() {
     h.get_by_role_and_label(egui::accesskit::Role::Switch, "Its Own CPU Settings").click();
     h.run_steps(4);
     h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Low").click();
+    h.run_steps(4);
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Fewer Wake-Ups").scroll_to_me();   // the last row of the panel
+    h.run_steps(30);
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Fewer Wake-Ups").click();
+    h.run_steps(20);
+    save(&mut h, "fewer-wake-ups");
     for _ in 0..20 {
         std::thread::sleep(std::time::Duration::from_millis(50));
         h.run_steps(1);
     }
     assert_eq!(saved()["accounts"]["roblox:261"]["priority"], "idle", "Shedletsky's own priority saved");
+    assert_eq!(saved()["accounts"]["roblox:261"]["fewerWakeups"], true, "Fewer Wake-Ups saved");
     let mut h = harness([1180.0, 800.0]);
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "Performance").click();
     h.run_steps(4);
@@ -248,6 +255,7 @@ fn click_and_type_everywhere() {
     h.get_by_role_and_label(Role::Button, "Optimize Now").click();
     steps(&mut h, 30);
     assert_eq!((saved()["helperCores"].as_u64(), saved()["trimMinutes"].as_u64()), (Some(0), Some(5)), "Optimize Now frees RAM every 5 min and leaves the cores alone");
+    assert_eq!(saved()["lightRdps"], true, "and turns Lighter RDPs on");
     let p = potato::power::read();
     assert!(p.high_performance && p.smooth_rdp && p.fast_startup_off && !p.boost_off, "and applied every power setting but the optional one");
     assert!(!p.updates_off, "but never stops Windows Updates by itself");

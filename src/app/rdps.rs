@@ -243,14 +243,14 @@ impl App {
                 if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Lowers Performance: Every RDP uses more CPU. Windows caps them at 30 FPS, and 60 looks smoother. Restart the PC to use it", &mut fps) {
                     change = Some((crate::rdp::Setting::Fps60, fps.then_some(15)));
                 }
-                row(ui, Icon::Picture, "Picture Quality", "Lower uses less CPU for every RDP", |ui, id| {
+                row(ui, Icon::Picture, "Picture Quality", "How sharp your RDPs look. Barely changes CPU use", |ui, id| {
                     let mut q = r.quality;
                     let options = [(None, "Windows Default".to_string()), (Some(4), "Low".into()), (Some(3), "Medium".into()), (Some(2), "High".into()), (Some(1), "Lossless".into())];
                     if dropdown(ui, "rdp-quality", id, &mut q, &options) {
                         change = Some((crate::rdp::Setting::Quality, q));
                     }
                 });
-                row(ui, Icon::Zip, "Compression", "Your RDPs never leave this PC, so Off saves CPU and loses nothing", |ui, id| {
+                row(ui, Icon::Zip, "Compression", "Barely matters: your RDPs never leave this PC", |ui, id| {
                     let mut c = r.compression;
                     let options = [(None, "Windows Default".to_string()), (Some(0), "Off".into()), (Some(1), "Less Memory".into()), (Some(2), "Balanced".into()), (Some(3), "Less Bandwidth".into())];
                     if dropdown(ui, "rdp-compression", id, &mut c, &options) {

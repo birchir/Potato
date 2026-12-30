@@ -17,6 +17,8 @@ use crate::version::Release;
 const TICK: Duration = Duration::from_secs(2);
 /// how often Windows' Remote Desktop file is checked for an update that undid the patch
 const RDP_EVERY: Duration = Duration::from_secs(10 * 60);
+/// How often Lighter RDPs frees what Windows itself holds in the alts
+const LIGHT_EVERY: Duration = Duration::from_secs(5 * 60);
 const UPDATE_EVERY: Duration = Duration::from_secs(10 * 60);   // GitHub allows 60 signed-out checks an hour per PC
 #[cfg(windows)]
 const RELEASES: &str = "https://api.github.com/repos/birchir/potato/releases/latest";
@@ -85,7 +87,7 @@ pub struct Engine {
     /// the game each client is in (PID -> universe id), from the same log line
     pub games: HashMap<u32, u64>,
     /// what each client's CPU settings were last set to, so they're only set again when something changes
-    cpu_set: HashMap<u32, (Priority, Option<u64>, bool)>,
+    cpu_set: HashMap<u32, (Priority, Option<u64>, bool, bool)>,
     /// cores set on each Remote Desktop window and macro (None: every core)
     helper_set: HashMap<u32, Option<u64>>,
     cpu_seen: HashMap<u32, (u64, Instant)>,
@@ -128,6 +130,8 @@ pub struct Engine {
     /// Robloxes the timer couldn't free the last time it tried
     pub trim_left: usize,
     last_clean: Instant,
+    /// Lighter RDPs' own timer (None: next tick)
+    last_light: Option<Instant>,
     last_restart: Instant,
 }
 
@@ -190,6 +194,7 @@ impl Engine {
             trim_round_freed: 0,
             trim_left: 0,
             last_clean: Instant::now(),
+            last_light: None,
             last_restart: Instant::now(),
         }
     }
@@ -232,7 +237,8 @@ impl Engine {
         }
         if self.last_rdp_check.is_none_or(|t| t.elapsed() >= RDP_EVERY) {
             self.last_rdp_check = Some(Instant::now());
-            refresh_rdp(self.rdp.clone(), None, || Ok(()));
+            let light = self.config.light_rdps;   // an alt added since gets it too, once it's signed in
+            refresh_rdp(self.rdp.clone(), None, move || if light { let _ = crate::light::apply(true, false); Ok(()) } else { Ok(()) });
             if self.config.block_updates {
                 // Windows' Update Medic turns the update service back on by itself: turn it off again
                 std::thread::spawn(|| if !crate::power::updates_off() { let _ = crate::power::apply(crate::power::Item::UpdatesOff, true); });
@@ -245,6 +251,10 @@ impl Engine {
         self.last_tick = Some(Instant::now());
         self.clients = system::clients();
         self.memory = system::memory();
+        if self.config.light_rdps && self.last_light.is_none_or(|t| t.elapsed() >= LIGHT_EVERY) {
+            self.last_light = Some(Instant::now());
+            system::trim_rdps(&crate::light::IDLE);
+        }
         self.trim_on_time();   // before the slower jobs below, which could hold it up
         // looked up again every tick: an alt's Roblox folder only appears after its first Roblox, often after Potato started
         self.profiles = system::profiles();
@@ -370,12 +380,12 @@ impl Engine {
         } else {
             (helper_mask != 0).then(|| vec![crate::tweaks::first_cores(roblox_cores); list.len()])
         };
-        let untouched = (Priority::Normal, None, false);
+        let untouched = (Priority::Normal, None, false, false);
         for (i, c) in list.iter().enumerate() {
             let a = self.account_of(c);
-            let want = if a.on { (a.priority, masks.as_ref().map(|m| m[i]), a.efficiency) } else { untouched };
+            let want = if a.on { (a.priority, masks.as_ref().map(|m| m[i]), a.efficiency, a.fewer_wakeups) } else { untouched };
             let had = self.cpu_set.get(&c.pid).copied().unwrap_or(untouched);
-            if want != had && system::set_cpu(c.pid, &Cpu { priority: want.0, cores: want.1, efficiency: want.2 }) {
+            if want != had && system::set_cpu(c.pid, &Cpu { priority: want.0, cores: want.1, efficiency: want.2, fewer_wakeups: want.3 }) {
                 self.cpu_set.insert(c.pid, want);
             }
         }
@@ -386,7 +396,7 @@ impl Engine {
         for &pid in &helpers {
             let want = (helper_mask != 0).then_some(helper_mask);
             if self.helper_set.get(&pid).copied().unwrap_or(None) != want
-                && system::set_cpu(pid, &Cpu { priority: Priority::Normal, cores: want, efficiency: false }) {
+                && system::set_cpu(pid, &Cpu { priority: Priority::Normal, cores: want, efficiency: false, fewer_wakeups: false }) {
                 self.helper_set.insert(pid, want);
             }
         }
@@ -674,6 +684,13 @@ impl Engine {
         }
     }
 
+    /// Lighter RDPs on or off, in every alt.
+    pub fn lighten(&mut self, on: bool) {
+        self.config.light_rdps = on;
+        self.last_light = None;
+        refresh_rdp(self.rdp.clone(), Some(if on { "light" } else { "heavy" }), move || crate::light::apply(on, true));
+    }
+
     /// Trim the clients running as one Windows user (a tile on the Overview).
     pub fn trim_user(&mut self, user: &str) {
         let (_, freed) = self.trim_where(|c| c.user.eq_ignore_ascii_case(user));
@@ -798,6 +815,9 @@ impl Engine {
             }
         }
         n += files::restore(&files::shared_flag_files()).unwrap_or(0);
+        if self.config.light_rdps {
+            self.lighten(false);
+        }
         self.changed();
         self.note = format!("Put Back {n} Roblox Files. Turn An Account Back On To Use Potato Again");
     }
@@ -905,6 +925,8 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
                 "restart" => "Restarted The RDP Service",
                 "remove" => "Removed The Alt",
                 "setting" => "Changed. Reconnect Your RDPs To Use It",
+                "light" => "Your RDPs Are Lighter. Sign Each Alt Out And In For All Of It",
+                "heavy" => "Lighter RDPs Is Off",
                 "expire" => "Every Account Now Never Expires",
                 "repair" => "Repaired The RDP Service",
                 "plus" => "RDP Plus Is Ready",

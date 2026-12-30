@@ -8,13 +8,15 @@ impl App {
         let power = *self.power.lock().unwrap();
         let busy = *self.busy.lock().unwrap();
         let cores = e.cores as u32;
-        enum Fix { Power(Item), Trim, HelperCores }
+        enum Fix { Power(Item), Trim, HelperCores, Light }
+        let rdp_busy = e.rdp.lock().unwrap().busy.is_some();
         let p = power.unwrap_or_default();
         // (on, title, note, what its switch does)
         let items = [
             (e.config.trim_minutes > 0, Icon::Broom, "Free Roblox RAM Every 5 Minutes", "Keeps every Roblox's RAM low while you play", Fix::Trim),
             (p.high_performance, Icon::Bolt, "High Performance Power Plan", "Windows stops slowing your CPU down to save power. Off goes back to Balanced", Fix::Power(Item::HighPerformance)),
             (p.smooth_rdp, Icon::Desktop, "Smoother RDPs", "Fixes laggy, low FPS RDPs: medium picture quality and a steadier connection. Open RDPs need to reconnect", Fix::Power(Item::SmoothRdp)),
+            (e.config.light_rdps, Icon::Apps, "Lighter RDPs", "Turns off OneDrive and background apps in your alts and frees their RAM. Never changes your own login", Fix::Light),
             (p.fast_startup_off, Icon::Power, "Turn Off Fast Startup", "Shutting down really shuts down, so your PC starts fresh every time", Fix::Power(Item::FastStartupOff)),
         ];
         // not part of Optimize Now: they only help some PCs
@@ -25,7 +27,7 @@ impl App {
         let done = items.iter().filter(|i| i.0).count();
         let mut run: Vec<(&Fix, bool)> = Vec::new();
         page_head(ui, "Performance", "Make the whole PC lighter", |ui| {
-            ui.add_enabled_ui(done < items.len() && busy.is_none() && power.is_some(), |ui| {
+            ui.add_enabled_ui(done < items.len() && !rdp_busy && busy.is_none() && power.is_some(), |ui| {
                 if button(ui, Some(Icon::Bolt), "Optimize Now", busy == Some("power"), true).on_hover_text("Turns on everything under Optimize, but nothing under Optional").clicked() {
                     run = items.iter().filter(|i| !i.0).map(|i| (&i.4, true)).collect();
                 }
@@ -39,7 +41,7 @@ impl App {
                 for (title, note, list) in [("Optimize", note.as_str(), &items[..]), ("Optional", "Optimize Now leaves these alone", &optional[..])] {
                     card(ui, title, note, |ui| {
                         for (on, kind, title, note, fix) in list {
-                            let waiting = matches!(fix, Fix::Power(_)) && (power.is_none() || busy.is_some());
+                            let waiting = match fix { Fix::Power(_) => power.is_none() || busy.is_some(), Fix::Light => rdp_busy, _ => false };
                             ui.add_enabled_ui(!waiting, |ui| {
                                 let mut v = *on;
                                 if switch_row(ui, *kind, title, note, &mut v) {
@@ -59,6 +61,7 @@ impl App {
             match f {
                 Fix::Trim => e.config.trim_minutes = if *on { 5 } else { 0 },
                 Fix::HelperCores => e.config.helper_cores = if *on { 2.min(cores.saturating_sub(2)) } else { 0 },
+                Fix::Light => e.lighten(*on),
                 Fix::Power(_) => {}
             }
         }

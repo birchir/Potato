@@ -19,11 +19,12 @@ use windows::Win32::System::Registry::{
     RegOpenKeyExW,
 };
 use windows::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId};
-use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX, OSVERSIONINFOW};
 use windows::Win32::System::Threading::{
     BELOW_NORMAL_PRIORITY_CLASS, GetActiveProcessorCount, GetCurrentProcess, GetProcessTimes, IDLE_PRIORITY_CLASS,
     NORMAL_PRIORITY_CLASS, PROCESS_TERMINATE, TerminateProcess,
-    OpenProcess, OpenProcessToken, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_STATE,
+    OpenProcess, OpenProcessToken, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
+    PROCESS_POWER_THROTTLING_STATE,
     PROCESS_QUERY_INFORMATION, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SET_INFORMATION, PROCESS_SET_QUOTA,
     ProcessPowerThrottling, SetPriorityClass, SetProcessAffinityMask, SetProcessInformation, ALL_PROCESSOR_GROUPS,
 };
@@ -172,6 +173,21 @@ pub fn clients() -> Vec<Client> {
 
 /// Every running process with this exe name, in any session.
 pub fn pids_named(exe: &str) -> Vec<u32> {
+    pids_of(&[exe])
+}
+
+/// Free the RAM of these programs in every RDP login: not Windows' own session 0, nor the login at the PC's screen.
+pub fn trim_rdps(exes: &[&str]) {
+    let console = console_session();
+    for pid in pids_of(exes) {
+        let mut session = 0;
+        if unsafe { ProcessIdToSessionId(pid, &mut session) }.is_ok() && session != 0 && session != console {
+            trim(pid);
+        }
+    }
+}
+
+fn pids_of(exes: &[&str]) -> Vec<u32> {
     let mut out = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
@@ -179,7 +195,8 @@ pub fn pids_named(exe: &str) -> Vec<u32> {
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            if String::from_utf16_lossy(&e.szExeFile[..len]).eq_ignore_ascii_case(exe) {
+            let name = String::from_utf16_lossy(&e.szExeFile[..len]);
+            if exes.iter().any(|x| name.eq_ignore_ascii_case(x)) {
                 out.push(e.th32ProcessID);
             }
             ok = Process32NextW(snap, &mut e).is_ok();
@@ -406,6 +423,17 @@ pub struct Cpu {
     /// None: every core
     pub cores: Option<u64>,
     pub efficiency: bool,
+    pub fewer_wakeups: bool,
+}
+
+/// Windows 11 is version 10.0 too; only its build number tells it apart.
+pub fn windows_11() -> bool {
+    static BUILD: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *BUILD.get_or_init(|| {
+        let mut v = OSVERSIONINFOW { dwOSVersionInfoSize: size_of::<OSVERSIONINFOW>() as u32, ..Default::default() };
+        unsafe { RtlGetVersion(&mut v) };
+        v.dwBuildNumber
+    }) >= 22000
 }
 
 /// Set a client's priority, cores and Efficiency Mode, like Process Lasso. Returns false if Windows refused.
@@ -420,10 +448,13 @@ pub fn set_cpu(pid: u32, cpu: &Cpu) -> bool {
         let all = if logical_cores() >= 64 { u64::MAX } else { (1u64 << logical_cores()) - 1 };
         let mut ok = SetPriorityClass(h, class).is_ok();
         ok &= SetProcessAffinityMask(h, cpu.cores.unwrap_or(all) as usize).is_ok();
+        // Windows 10 refuses the whole call when it holds the timer part, Efficiency Mode with it. Off leaves the
+        // timer to Windows, as if Potato never touched it.
+        let timer = if cpu.fewer_wakeups && windows_11() { PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION } else { 0 };
         let state = PROCESS_POWER_THROTTLING_STATE {
             Version: 1,
-            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
-            StateMask: if cpu.efficiency { PROCESS_POWER_THROTTLING_EXECUTION_SPEED } else { 0 },
+            ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED | timer,
+            StateMask: if cpu.efficiency { PROCESS_POWER_THROTTLING_EXECUTION_SPEED | timer } else { timer },
         };
         ok &= SetProcessInformation(h, ProcessPowerThrottling, &state as *const _ as *const c_void,
                                     size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32).is_ok();
@@ -434,6 +465,7 @@ pub fn set_cpu(pid: u32, cpu: &Cpu) -> bool {
 
 #[link(name = "ntdll")]
 unsafe extern "system" {
+    fn RtlGetVersion(info: *mut OSVERSIONINFOW) -> i32;
     fn NtSetSystemInformation(class: i32, info: *const c_void, len: u32) -> i32;
     fn NtQueryInformationProcess(process: HANDLE, class: i32, info: *mut c_void, len: u32, written: *mut u32) -> i32;
 }

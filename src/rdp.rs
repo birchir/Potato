@@ -71,7 +71,8 @@ const SIGN_IN_LIST: &str = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\
 pub enum Setting {
     /// "Select RDP transport protocols: Use only TCP" for this PC as host and as client
     TcpOnly,
-    /// DWMFRAMEINTERVAL 15: 60 FPS instead of 30
+    /// DWMFRAMEINTERVAL 15: 60 FPS instead of 30. Never above 33 (Windows' default): at 50 and 66 no alt could sign in
+    /// any more on Windows 10 (VM, 2026-12-30), so a "lower FPS" option isn't possible this way
     Fps60,
     /// each alt hidden from Windows' sign-in screen (they still sign in over RDP)
     HideAlts,

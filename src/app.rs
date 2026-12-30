@@ -544,6 +544,9 @@ fn cpu_rows(ui: &mut Ui, a: &mut crate::config::Account) {
     });
     row(ui, Icon::Chip, "Max CPU", "The most of your PC's CPU Roblox can use. Empty for no limit", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
     switch_row(ui, Icon::Leaf, "Efficiency Mode", "Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
+    if crate::system::windows_11() {
+        switch_row(ui, Icon::Gauge, "Fewer Wake-Ups", "Stops Roblox waking your CPU hundreds of times a second. Can make its FPS uneven, so try it on one macro alt first", &mut a.fewer_wakeups);
+    }
 }
 
 /// What a page says when it has nothing to list.

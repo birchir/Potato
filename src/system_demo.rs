@@ -28,6 +28,7 @@ pub struct Cpu {
     pub priority: Priority,
     pub cores: Option<u64>,
     pub efficiency: bool,
+    pub fewer_wakeups: bool,
 }
 
 const MB: u64 = 1 << 20;
@@ -83,6 +84,8 @@ pub fn pids_named(_: &str) -> Vec<u32> {
     Vec::new()
 }
 
+pub fn trim_rdps(_: &[&str]) {}
+
 pub fn launch(_: &str) -> bool {
     true
 }
@@ -132,6 +135,10 @@ pub fn physical_cores() -> usize {
 
 pub fn base_mhz() -> u32 {
     3600
+}
+
+pub fn windows_11() -> bool {
+    true
 }
 
 pub fn set_cpu(_: u32, _: &Cpu) -> bool {
