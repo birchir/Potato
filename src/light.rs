@@ -6,7 +6,7 @@
 use crate::system;
 
 /// Windows' own programs in an alt's login that sit idle: their RAM is freed every few minutes. By name, so macros and
-/// Roblox are never on it. msedgewebview2 also draws Revolution Macro's window: tested with the real one, it keeps working.
+/// Roblox are never on it. msedgewebview2 also draws some macros' windows: tested, they keep working.
 pub const IDLE: [&str; 27] = [
     "SearchApp.exe", "SearchHost.exe", "StartMenuExperienceHost.exe", "ShellExperienceHost.exe", "PhoneExperienceHost.exe",
     "OneDrive.exe", "OneDrive.Sync.Service.exe", "RuntimeBroker.exe", "explorer.exe", "TextInputHost.exe", "backgroundTaskHost.exe",

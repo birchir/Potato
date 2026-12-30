@@ -159,6 +159,14 @@ pub struct Config {
     pub rdp_full: Vec<String>,
     /// Lighter RDPs (light.rs): alts' own Windows runs less, and its idle RAM is freed
     pub light_rdps: bool,
+    /// alts open in Windows' own Remote Desktop windows instead of inside Potato
+    pub own_windows: bool,
+    /// an alt that stops answering is connected again, then restarted (watch.rs)
+    pub fix_frozen: bool,
+    /// saved private servers: a name and the link Roblox gave for it
+    pub servers: Vec<(String, String)>,
+    /// the saved server each alt joins, by the alt's name
+    pub server_of: BTreeMap<String, String>,
     /// turn the PC off at this time each day, "HH:MM" (empty = never)
     pub shutdown_at: String,
     /// a Windows notification each time a trim or clean frees RAM
@@ -186,6 +194,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(), rdp_full: Vec::new(), light_rdps: false,
+            own_windows: false, fix_frozen: true, servers: Vec::new(), server_of: BTreeMap::new(),
             shutdown_at: String::new(), notify: true, discord: Discord { webhook: String::new(), screenshots: true },
         }
     }
@@ -201,6 +210,30 @@ impl Config {
     pub fn rdp_size(&self, name: &str) -> (u32, u32) {
         let has = |l: &Vec<String>| l.iter().any(|n| n == name);
         if has(&self.rdp_full) { (1920, 1080) } else if has(&self.rdp_wide) { (1800, 768) } else { (1366, 768) }
+    }
+
+    /// The private server an alt joins, if one is picked for it and still saved.
+    pub fn server(&self, alt: &str) -> Option<crate::rejoin::Server> {
+        let name = self.server_of.get(alt)?;
+        self.servers.iter().find(|(n, _)| n == name).and_then(|(_, link)| crate::rejoin::from_link(link))
+    }
+
+    /// Save a private server under a name (the same name again replaces its link). False when the link isn't one.
+    pub fn save_server(&mut self, name: &str, link: &str) -> bool {
+        let (name, link) = (name.trim(), link.trim());
+        if name.is_empty() || crate::rejoin::from_link(link).is_none() {
+            return false;
+        }
+        match self.servers.iter_mut().find(|(n, _)| n == name) {
+            Some(s) => s.1 = link.into(),
+            None => self.servers.push((name.into(), link.into())),
+        }
+        true
+    }
+
+    pub fn drop_server(&mut self, name: &str) {
+        self.servers.retain(|(n, _)| n != name);
+        self.server_of.retain(|_, n| n != name);
     }
 
     /// Pick an alt's size: it's in at most one of the lists.
@@ -231,6 +264,8 @@ impl Config {
         serde_json::to_string_pretty(&json!({
             "accounts": accounts, "coresPerClient": self.cores_per_client, "helperCores": self.helper_cores, "trimMinutes": self.trim_minutes, "cleanAbove": self.clean_above,
             "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "rdpFull": self.rdp_full, "lightRdps": self.light_rdps, "shutdownAt": self.shutdown_at, "notify": self.notify,
+            "ownWindows": self.own_windows, "fixFrozen": self.fix_frozen, "serverOf": self.server_of,
+            "servers": self.servers.iter().map(|(name, link)| json!({ "name": name, "link": link })).collect::<Vec<_>>(),
             "discord": { "webhook": self.discord.webhook, "screenshots": self.discord.screenshots },
         }))
         .unwrap()
@@ -280,6 +315,11 @@ impl Config {
             rdp_wide: names(&v["rdpWide"]),
             rdp_full: names(&v["rdpFull"]),
             light_rdps: v["lightRdps"].as_bool().unwrap_or(d.light_rdps),
+            own_windows: v["ownWindows"].as_bool().unwrap_or(d.own_windows),
+            fix_frozen: v["fixFrozen"].as_bool().unwrap_or(d.fix_frozen),
+            servers: v["servers"].as_array().into_iter().flatten().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["link"].as_str()?.to_string())))
+                .filter(|(_, link)| crate::rejoin::from_link(link).is_some()).collect(),
+            server_of: v["serverOf"].as_object().into_iter().flatten().filter_map(|(alt, s)| Some((alt.clone(), s.as_str()?.to_string()))).collect(),
             shutdown_at: v["shutdownAt"].as_str().and_then(parse_time).map(format_time).unwrap_or_default(),
             notify: v["notify"].as_bool().unwrap_or(d.notify),
             discord: Discord {
@@ -469,4 +509,20 @@ mod tests {
         assert_eq!(Config::from_json("{}"), Config::default());
     }
 
+
+    #[test]
+    fn private_servers_are_saved_and_picked() {
+        let mut c = Config::default();
+        assert!(!c.save_server("Farm", "https://example.com") && !c.save_server(" ", "https://www.roblox.com/share?code=a1&type=Server"));
+        assert!(c.save_server(" Farm ", "https://www.roblox.com/share?code=a1&type=Server"));
+        assert!(c.save_server("Farm", "https://www.roblox.com/share?code=b2&type=Server"), "the same name again changes its link");
+        c.server_of.insert("Alt1".into(), "Farm".into());
+        let mut c = Config::from_json(&c.to_json());
+        assert_eq!(c.servers.len(), 1);
+        assert_eq!(c.server("Alt1"), Some(crate::rejoin::Server::Shared { code: "b2".into() }));
+        assert_eq!(c.server("Alt2"), None);
+        c.drop_server("Farm");
+        assert!(c.servers.is_empty() && c.server_of.is_empty());
+        assert!(Config::from_json("{}").fix_frozen && !Config::from_json("{}").own_windows);
+    }
 }

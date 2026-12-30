@@ -108,7 +108,7 @@ impl App {
         // a closed alt is a button, not an empty box
         let (tiles, closed): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().partition(|t| t.win.is_some());
         let mut act: Option<(&'static str, String)> = None;
-        let mut open = None;
+        let (mut open, mut set_up) = (None, false);
         // pictures fill the row; each size has fewer across than the one below it, so all three always differ
         let (gap, avail) = (16.0, ui.available_width() - PAD * 2.0);
         let fit = |min: u32| (((avail + gap) / (min as f32 + gap)) as usize).max(1);
@@ -129,6 +129,7 @@ impl App {
         }, |ui| {
             if tiles.is_empty() && closed.is_empty() {
                 empty(ui, Icon::Desktop, "Nothing Open Yet", "Open Roblox, or add an alt on the RDPs page, and it shows up here live");
+                ui.vertical_centered(|ui| set_up = primary(ui, "Set Up My Alts").clicked());
             }
             let w = ((avail - gap * (cols - 1) as f32) / cols as f32).floor();
             for (i, row) in tiles.chunks(cols).enumerate() {
@@ -168,6 +169,10 @@ impl App {
         }
         if let Some(n) = open {
             self.open_alts(e, vec![n]);
+        }
+        if set_up {
+            self.back = self.page.clone();
+            self.page = Page::Setup;
         }
     }
 
@@ -281,17 +286,21 @@ impl App {
                 if !self.thumbs.show(win.hwnd, px(pic), px(ui.clip_rect())) {
                     crate::preview::stand_in(ui, &t.name, pic);
                 }
-                None
+                if win.link.is_some() && ui.is_rect_visible(pic) {
+                    self.stage.seen(&t.name);   // its picture only has to be fresh while someone can see it
+                }
+                win.link.and_then(crate::stage::Link::word)
             }
             _ => Some("Minimized"),
         };
         if let Some(word) = word {
-            ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, word, egui::FontId::proportional(13.0), FAINT);
+            let stuck = t.win.as_ref().and_then(|w| w.link).is_some_and(|l| matches!(l, crate::stage::Link::Stuck | crate::stage::Link::Refused));
+            ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, word, egui::FontId::proportional(13.0), if stuck { BAD_TEXT } else { FAINT });
         }
         let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
         ui.painter().rect_stroke(pic, 8.0, Stroke::new(1.0, EDGE.lerp_to_gamma(TEXT, hover)), egui::StrokeKind::Inside);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(win) = &t.win {
-            crate::preview::focus(win.hwnd);
+            if win.link.is_some() { self.play(t.name.clone()) } else { crate::preview::focus(win.hwnd) }
         }
         {
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(2.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));

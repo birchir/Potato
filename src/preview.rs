@@ -1,25 +1,28 @@
-//! Live pictures of the Roblox and Remote Desktop windows inside Potato's own window, like RoAlt's previews.
+//! Live pictures of the Roblox and Remote Desktop windows inside Potato's own window.
 //! Windows' compositor (DWM) draws a live thumbnail of each window straight onto ours, the same way the taskbar's
 //! hover previews work: no screenshots, next to no CPU. A Roblox client in a Remote Desktop has no window on this
 //! desktop, so it shows inside that Remote Desktop's window.
 
 use std::collections::HashMap;
 
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WPARAM};
 use windows::Win32::Graphics::Dwm::{
     DWM_THUMBNAIL_PROPERTIES, DWM_TNP_OPACITY, DWM_TNP_RECTDESTINATION, DWM_TNP_RECTSOURCE, DWM_TNP_SOURCECLIENTAREAONLY,
     DWM_TNP_VISIBLE, DwmQueryThumbnailSourceSize, DwmRegisterThumbnail, DwmUnregisterThumbnail, DwmUpdateThumbnailProperties,
 };
+use windows::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows::Win32::System::Threading::{OpenProcess, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SW_RESTORE, SetForegroundWindow, SetWindowTextW, ShowWindow,
+    AllowSetForegroundWindow, EnumWindows, FindWindowExW, GW_OWNER, GWLP_HWNDPARENT, GetClassNameW, GetPropW, GetWindow, GetWindowTextW, GetWindowThreadProcessId, IsIconic,
+    IsWindowVisible, SMTO_ABORTIFHUNG, SW_RESTORE, SendMessageTimeoutW, SetForegroundWindow, SetWindowLongPtrW, SetWindowTextW, ShowWindow, WM_COPYDATA,
 };
 use windows::core::{BOOL, PCWSTR, PWSTR};
 
 pub use crate::preview_shared::*;
+use crate::stage::{Link, Want};
 
 /// Every top-level window that's a Roblox client in this login or a Remote Desktop window. Remote Desktop
-/// windows are found by their window class, so ones opened by RDP Plus or any other launcher count too.
+/// windows are found by their window class, so ones opened by any other program count too.
 fn top_windows() -> Vec<(isize, u32, bool, String)> {
     let mut hwnds: Vec<isize> = Vec::new();
     unsafe extern "system" fn add(hwnd: HWND, out: LPARAM) -> BOOL {
@@ -35,7 +38,7 @@ fn top_windows() -> Vec<(isize, u32, bool, String)> {
     hwnds.into_iter().filter_map(|h| {
         let mut pid = 0;
         unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
-        let rdp = class(h) == RDP_CLASS;
+        let rdp = [RDP_CLASS, "PotatoAlt"].contains(&class(h).as_str());
         let exe = exe_of.entry(pid).or_insert_with(|| exe_name(pid)).clone();
         (rdp || exe == "robloxplayerbeta.exe").then(|| (h, pid, rdp, title(h)))
     }).collect()
@@ -74,15 +77,59 @@ pub fn windows(accounts: &[String]) -> Vec<Win> {
     top_windows().into_iter().map(|(hwnd, pid, rdp, t)| {
         // a Remote Desktop no account matches still shows, under its own title
         let kind = if rdp { Kind::Rdp(rdp_account(&t, accounts).unwrap_or_else(|| rdp_label(&t))) } else { Kind::Roblox };
-        Win { hwnd, pid, kind, minimized: unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() } }
+        let link = Link::from(unsafe { GetPropW(HWND(hwnd as *mut _), crate::viewer::LINK) }.0 as usize);
+        Win { hwnd, pid, kind, minimized: unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() }, link }
     }).collect()
 }
 
-/// Give each Remote Desktop window its account's name, like the guide's RDP Plus `/title:` (Windows' own
+/// The processes Potato shows alts in.
+pub fn viewer_pids() -> Vec<u32> {
+    viewers().into_iter().map(|(h, _)| {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(HWND(h as *mut _), Some(&mut pid)) };
+        pid
+    }).collect()
+}
+
+/// Every open viewer (viewer.rs) and the alt in it.
+pub fn viewers() -> Vec<(isize, String)> {
+    let (mut out, mut last) = (Vec::new(), None);
+    while let Ok(h) = unsafe { FindWindowExW(None, last, crate::viewer::CLASS, None) } {
+        last = Some(h);
+        let t = title(h.0 as isize);
+        out.push((h.0 as isize, t.strip_suffix(" - Remote Desktop").unwrap_or(&t).to_string()));
+    }
+    out
+}
+
+/// Tell a viewer what to do. Potato's window becomes its owner while it's played, so Windows keeps it on top of
+/// Potato and hides it with Potato.
+pub fn tell(hwnd: isize, want: Want) {
+    let h = HWND(hwnd as *mut _);
+    let owner = if let Want::Play { owner, .. } = want { owner } else { 0 };
+    let numbers = want.pack();
+    let data = COPYDATASTRUCT { dwData: crate::viewer::WANT, cbData: size_of_val(&numbers) as u32, lpData: numbers.as_ptr() as *mut _ };
+    unsafe {
+        let changed = GetWindow(h, GW_OWNER).map_or(0, |o| o.0 as isize) != owner;
+        if changed && owner != 0 {
+            let mut pid = 0;
+            GetWindowThreadProcessId(h, Some(&mut pid));
+            let _ = AllowSetForegroundWindow(pid);
+            SetWindowLongPtrW(h, GWLP_HWNDPARENT, owner);
+        }
+        // a viewer that hangs can't hold Potato up
+        SendMessageTimeoutW(h, WM_COPYDATA, WPARAM(0), LPARAM(&data as *const _ as isize), SMTO_ABORTIFHUNG, 200, None);
+        if changed && owner == 0 {
+            SetWindowLongPtrW(h, GWLP_HWNDPARENT, 0);
+        }
+    }
+}
+
+/// Give each Remote Desktop window its account's name, (Windows' own
 /// Remote Desktop shows only the 127.x address). Run every tick: mstsc sets its title again when it reconnects.
 pub fn name_rdp_windows(accounts: &[String]) {
     for (hwnd, _, rdp, t) in top_windows() {
-        // only Windows' own "<address> - ..." titles: a title someone set (RDP Plus /title:) stays
+        // only Windows' own "<address> - ..." titles: a title someone set stays
         if rdp && let Some(name) = rdp_account(&t, accounts) && t.split(" - ").any(|p| p == crate::rdp::address(&name)) {
             let wide: Vec<u16> = rdp_title(&name).encode_utf16().chain([0]).collect();
             unsafe {

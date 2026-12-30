@@ -4,12 +4,16 @@ pub use crate::preview_shared::*;
 
 pub fn windows(accounts: &[String]) -> Vec<Win> {
     let mut out: Vec<Win> = accounts.iter().take(2).enumerate()
-        .map(|(i, n)| Win { hwnd: 10 + i as isize, pid: 2000 + i as u32, kind: Kind::Rdp(n.clone()), minimized: false }).collect();
-    out.push(Win { hwnd: 99, pid: 1001, kind: Kind::Roblox, minimized: false });
+        .map(|(i, n)| Win { hwnd: 10 + i as isize, pid: 2000 + i as u32, kind: Kind::Rdp(n.clone()), minimized: false, link: Some(crate::stage::Link::On) }).collect();
+    out.push(Win { hwnd: 99, pid: 1001, kind: Kind::Roblox, minimized: false, link: None });
     out
 }
 
 pub fn name_rdp_windows(_: &[String]) {}
+
+pub fn viewer_pids() -> Vec<u32> {
+    Vec::new()
+}
 
 pub fn focus(_: isize) {}
 

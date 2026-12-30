@@ -49,8 +49,6 @@ pub struct Rdp {
     /// the port Remote Desktop listens on, and whether it is listening right now
     pub port: String,
     pub listening: bool,
-    /// RDP Plus is on this PC (`rdp_plus`); without it Potato asks before opening an alt the old way
-    pub plus: bool,
     /// the lag and picture settings below, as Windows has them now
     pub tcp_only: bool,
     pub fps60: bool,
@@ -99,10 +97,14 @@ const WRITE: &str = r#"
 $ErrorActionPreference = 'Stop'
 foreach ($l in $env:POTATO_SET -split "`n") {
     $k, $n, $v = $l -split '\|'
-    if ($v -eq '') { Remove-ItemProperty $k $n -ErrorAction SilentlyContinue; continue }
+    if ($v -eq '') {
+        if (Get-ItemProperty $k $n -ErrorAction SilentlyContinue) { Remove-ItemProperty $k $n }
+        continue
+    }
     if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
     Set-ItemProperty $k $n ([int]$v) -Type DWord
 }
+exit 0   # a value that was never there leaves PowerShell saying it failed
 "#;
 
 /// Change one setting (None puts Windows' default back).
@@ -227,13 +229,13 @@ pub fn look() -> Rdp {
         && std::fs::read(original()).ok().and_then(|o| patched(&o)).is_some_and(|p| Some(p) == dll));
     Rdp { patch, accounts, can_undo, windows: tag("WINDOWS="), service: tag("SERVICE="), port: tag("PORT="),
           listening: tag("LISTENING=").eq_ignore_ascii_case("true"), tcp_only: tag("TCPONLY=") == "True", fps60: tag("FPS60=") == "True",
-          hide_alts: tag("HIDEALTS=") == "True", quality: tag("QUALITY=").parse().ok(), compression: tag("COMPRESSION=").parse().ok(),
-          plus: rdp_plus().is_some(), ..Rdp::default() }
+          hide_alts: tag("HIDEALTS=") == "True", quality: tag("QUALITY=").parse().ok(), compression: tag("COMPRESSION=").parse().ok(), ..Rdp::default() }
 }
 
 /// Restart Remote Desktop so it loads its DLL again: open RDPs drop for a moment and reconnect, Roblox in them
 /// keeps running. The service shares nothing, but stopping it can hang, so its process is ended too.
 const RESTART: &str = r#"
+if ((Get-Service TermService).StartType -eq 'Disabled') { Set-Service TermService -StartupType Manual }   # a swap cut short
 Stop-Service UmRdpService -Force -ErrorAction SilentlyContinue
 Stop-Service TermService -Force -ErrorAction SilentlyContinue
 $p = (Get-CimInstance Win32_Service -Filter "Name='TermService'").ProcessId
@@ -315,6 +317,8 @@ $ErrorActionPreference = 'Stop'
 $f = "$env:windir\System32\termsrv.dll"
 $acl = Get-Acl $f
 try {
+    # an open alt connects again at once, and Windows would start the service for it with the file still in use
+    Set-Service TermService -StartupType Disabled
     Stop-Service UmRdpService -Force -ErrorAction SilentlyContinue
     Stop-Service TermService -Force
     $p = (Get-CimInstance Win32_Service -Filter "Name='TermService'").ProcessId
@@ -327,6 +331,7 @@ try {
     Set-Acl $f $acl -ErrorAction SilentlyContinue
     icacls $f /setowner 'NT SERVICE\TrustedInstaller' | Out-Null
     Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0
+    Set-Service TermService -StartupType Manual   # how Windows ships it
     Start-Service TermService
     Start-Service UmRdpService -ErrorAction SilentlyContinue
 }
@@ -380,46 +385,46 @@ if (-not (Get-LocalGroupMember -SID S-1-5-32-555 | Where-Object { $_.Name.Split(
     Add-LocalGroupMember -SID S-1-5-32-555 -Member $n
 }
 Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' fDenyTSConnections 0
+# a new account goes straight to its desktop, without Windows' page of privacy questions
+$k = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
+Set-ItemProperty $k DisablePrivacyExperience 1 -Type DWord
 "#;
     let name = name.trim();
     system::powershell(ADD, &[("POTATO_USER", name), ("POTATO_PASS", password)])?;
     if !system::save_rdp_login(&address(name), name, password) {
         return Err("Added The Alt, But Couldn't Save Its Password".into());
     }
-    system::powershell(RDP_PLUS_PROFILE, &[("POTATO_USER", name), ("POTATO_PASS", password)])
-        .map_err(|_| "Added The Alt, But Couldn't Add It To RDP Plus")?;
-    // every new alt gets its RDP Plus shortcut on the desktop right away (new alts start at 1366x768)
-    desktop_shortcut(name, (1366, 768)).map(|_| ()).map_err(|_| "Added The Alt, But Couldn't Put Its Shortcut On The Desktop".into())
+    // every new alt gets its shortcut on the desktop right away (new alts start at 1366x768)
+    desktop_shortcut(name, (1366, 768)).map_err(|_| "Added The Alt, But Couldn't Put Its Shortcut On The Desktop".into())
 }
 
-/// The alt's account in RDP Plus (Manage Profiles), which the shortcut's `/i:<name>` signs in with. RDP Plus keeps its
-/// secure profiles under the PC's own ID (the user ID minus its last number), the password encrypted for this Windows
-/// user (DPAPI, UTF-16, no extra key). Found on the VM with RDP Plus 7.0.1, 2026-12-18.
-const RDP_PLUS_PROFILE: &str = r#"
-$ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Security
-$root = 'HKCU:\Software\Remote Desktop Plus\' + [Security.Principal.WindowsIdentity]::GetCurrent().User.AccountDomainSid.Value
-if (-not (Test-Path $root)) { New-Item $root -Force | Out-Null; Set-ItemProperty $root ComputerName $env:COMPUTERNAME; Set-ItemProperty $root Version '7.0.1' }
-$k = "$root\Profiles\$env:POTATO_USER"
-if ($env:POTATO_ONLY_NEW -and (Test-Path $k)) { return }   # Open: an account already there is kept as it is
-New-Item $k -Force | Out-Null
-Set-ItemProperty $k User $env:POTATO_USER
-$pw = [Security.Cryptography.ProtectedData]::Protect([Text.Encoding]::Unicode.GetBytes($env:POTATO_PASS), $null, 'CurrentUser')
-Set-ItemProperty $k Password $pw -Type Binary
+/// Sign an alt out of Windows and wait until it is (a hung one takes Windows a minute). Everything open in it closes.
+pub fn sign_out(name: &str) {
+    let _ = system::powershell(SIGN_OUT, &[("POTATO_USER", name)]);
+}
+
+const SIGN_OUT: &str = r#"
+$n = $env:POTATO_USER
+quser 2>$null | Select-String -Pattern "^\s*>?$([regex]::Escape($n))\s" | ForEach-Object {
+    $id = ($_.Line.Trim() -split '\s+') | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1
+    if ($id) { logoff $id }
+}
+foreach ($i in 1..120) { if (-not (quser $n 2>$null)) { break }; Start-Sleep 1 }
 "#;
 
 /// PowerShell: every shortcut for the alt `$env:POTATO_NAME` anywhere on the desktop, folders included, the shared
-/// Public desktop too: found by what it opens (RDP Plus with its name or address, Remote Desktop with its .rdp file or
+/// Public desktop too: found by what it opens (Potato, or an older shortcut's rdp.exe or Remote Desktop, with its name, .rdp file or
 /// address), not by its file name, so ones the user renamed, moved into a folder or made by hand count.
 const FIND_SHORTCUTS: &str = r#"
 function Find-AltShortcuts {
     $n = [regex]::Escape($env:POTATO_NAME); $a = [regex]::Escape($env:POTATO_ADDR)
-    $want = "(^|\s)/(i:""?$n""?|v:$a)(\s|$)|\\$n\.rdp""?(\s|$)"
+    $want = "(^|\s)/(i:""?$n""?|v:$a)(\s|$)|\\$n\.rdp""?(\s|$)|--view ""$n"" "
     $sh = New-Object -ComObject WScript.Shell
     @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('CommonDesktopDirectory')) | Where-Object { $_ -and (Test-Path $_) } |
         ForEach-Object { Get-ChildItem $_ -Filter *.lnk -Recurse -File -ErrorAction SilentlyContinue } | Where-Object {
             $l = $sh.CreateShortcut($_.FullName)
-            ($l.TargetPath -match '\\(rdp|mstsc)\.exe$' -and $l.Arguments -match $want) -or $_.BaseName -in @($env:POTATO_NAME, "$env:POTATO_NAME (Remote Desktop)")
+            ($l.TargetPath -match '\\(rdp|mstsc|potato)\.exe$' -and $l.Arguments -match $want) -or $_.BaseName -in @($env:POTATO_NAME, "$env:POTATO_NAME (Remote Desktop)")
         }
 }
 "#;
@@ -428,11 +433,6 @@ function Find-AltShortcuts {
 /// taken out of Remote Desktop Users if it isn't a local account; then its saved login, .rdp file and desktop shortcut.
 pub fn remove_account(name: &str) -> Result<(), String> {
     const REMOVE: &str = r#"
-$n = $env:POTATO_USER
-quser 2>$null | Select-String -Pattern "^\s*>?$([regex]::Escape($n))\s" | ForEach-Object {
-    $id = ($_.Line.Trim() -split '\s+') | Where-Object { $_ -match '^\d+$' } | Select-Object -First 1
-    if ($id) { logoff $id }
-}
 $ErrorActionPreference = 'Stop'   # after quser: its "no sessions" stderr would stop the script
 $u = Get-LocalUser -Name $n -ErrorAction SilentlyContinue
 if ($u) {
@@ -449,11 +449,11 @@ Find-AltShortcuts | Remove-Item -Force -ErrorAction SilentlyContinue
 Remove-Item $env:POTATO_RDP -Force -ErrorAction SilentlyContinue
 "#;
     let rdp = store().join("rdp").join(format!("{name}.rdp"));
-    system::powershell(&format!("{FIND_SHORTCUTS}{REMOVE}"), &[("POTATO_USER", name), ("POTATO_NAME", name), ("POTATO_ADDR", &address(name)), ("POTATO_RDP", &rdp.to_string_lossy())])
+    system::powershell(&format!("{FIND_SHORTCUTS}{SIGN_OUT}{REMOVE}"), &[("POTATO_USER", name), ("POTATO_NAME", name), ("POTATO_ADDR", &address(name)), ("POTATO_RDP", &rdp.to_string_lossy())])
         .map(|_| ()).map_err(|_| format!("Couldn't Remove {name}"))
 }
 
-/// The account's Remote Desktop settings, as the user's RDP Plus shortcuts set them up
+/// The account's settings for Windows' own Remote Desktop app
 /// (`/title:"Alt2" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:1366 /h:768`), written as an .rdp file because
 /// Windows' own Remote Desktop only takes those as file settings. `size` is 1366x768, the guide's 1800x768 for boosting
 /// and Honeyday (movespeed correction breaks in narrower windows), or 1920x1080.
@@ -499,128 +499,62 @@ pub fn write_file(name: &str, size: (u32, u32)) -> Result<PathBuf, String> {
     Ok(file)
 }
 
-/// RDP Plus 7.0.1 (donkz.nl, freeware; its own site is down), the copy the user sent, kept on Potato's GitHub.
-const RDP_PLUS_URL: &str = "https://github.com/birchir/Potato/releases/download/rdp-plus-7.0.1/rdp.exe";
-const RDP_PLUS_SHA256: &str = "ba4f0f99a57739a9bc7612c95496305fda3afbfea012c9478a66299f69c650df";
-
-/// Download RDP Plus into Potato's folder, where `rdp_plus` looks first; only after the user said yes.
-pub fn download_rdp_plus() -> Result<(), String> {
-    let exe = crate::engine::fetch(RDP_PLUS_URL, 120).ok_or("Couldn't Download RDP Plus. Check Your Internet")?;
-    if sha256_hex(&exe) != RDP_PLUS_SHA256 {
-        return Err("RDP Plus Didn't Download Right. Try Again".into());
-    }
-    std::fs::create_dir_all(store()).and_then(|_| std::fs::write(store().join("rdp.exe"), exe)).map_err(|_| "Couldn't Save RDP Plus".into())
+/// Open the alt (viewer.rs): inside Potato, or in its own window while Potato is closed.
+pub fn open(name: &str, (w, h): (u32, u32)) -> Result<(), String> {
+    std::env::current_exe().and_then(|me| std::process::Command::new(me).args(["--view", name, &w.to_string(), &h.to_string()]).spawn())
+        .map(|_| ()).map_err(|_| format!("Couldn't Open {name}"))
 }
 
-/// RDP Plus: Potato's copy, else the user's download wherever it is (copied into Potato's folder when this login may
-/// write there, so it keeps working if the download is moved). Only rdp.exe loose in Downloads or on the Desktop
-/// used to count, and Open quietly fell back to Windows' Remote Desktop for anyone whose copy was renamed
-/// ("rdp (1).exe"), still in its unzipped folder or on a OneDrive desktop. Found by its file details instead.
-pub fn rdp_plus() -> Option<PathBuf> {
-    use std::sync::Mutex;
-    use std::time::{Duration, Instant};
-    static LAST_MISS: Mutex<Option<Instant>> = Mutex::new(None);
-    const FIND: &str = r#"
-$sh = (New-Object -ComObject Shell.Application)
-$dirs = @([Environment]::GetFolderPath('Desktop'), $sh.NameSpace('shell:Downloads').Self.Path, [Environment]::GetFolderPath('MyDocuments'),
-          "$env:USERPROFILE\Downloads", "$env:USERPROFILE\OneDrive", [Environment]::GetFolderPath('CommonDesktopDirectory'),
-          $env:ProgramFiles, ${env:ProgramFiles(x86)}) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
-foreach ($d in $dirs) {
-    $hit = Get-ChildItem $d -Filter *.exe -Recurse -Depth 4 -File -ErrorAction SilentlyContinue |
-        Where-Object { $_.VersionInfo.ProductName -eq 'Remote Desktop Plus' } | Select-Object -First 1
-    if ($hit) { $hit.FullName; break }
-}
-"#;
-    let mine = store().join("rdp.exe");
-    if mine.is_file() {
-        return Some(mine);
-    }
-    // a search can take a few seconds: Open All on a PC without RDP Plus searches once, not once per alt
-    let mut miss = LAST_MISS.lock().unwrap_or_else(|e| e.into_inner());
-    if miss.is_some_and(|t| t.elapsed() < Duration::from_secs(60)) {
-        return None;
-    }
-    let found = system::powershell(FIND, &[]).ok().map(|o| PathBuf::from(o.trim())).filter(|p| p.is_file());
-    *miss = found.is_none().then(Instant::now);
-    let found = found?;
-    Some(if std::fs::copy(&found, &mine).is_ok() { mine } else { found })
+/// Sign the alt out and open it again.
+pub fn restart_alt(name: &str, size: (u32, u32)) -> Result<(), String> {
+    sign_out(name);
+    open(name, size)
 }
 
-/// Open the account's Remote Desktop window: through RDP Plus with the user's string when it's here, else Windows'
-/// Remote Desktop with the .rdp file.
-pub fn open(name: &str, size: (u32, u32)) -> Result<(), String> {
-    let file = write_file(name, size)?;
-    // RDP Plus always asks for admin: the sign-in helper isn't one, so it falls back to Windows' Remote Desktop
-    let started = match rdp_plus().filter(|_| system::is_admin()) {
-        Some(exe) => {
-            catch_up_rdp_plus(name, size);
-            let mut cmd = std::process::Command::new(exe);
-            // raw: the string carries its own quotes (/title:"Alt1"), which Rust's own quoting would escape
-            #[cfg(windows)]
-            std::os::windows::process::CommandExt::raw_arg(&mut cmd, rdp_plus_args(name, size));
-            cmd.spawn()
-        }
-        None => std::process::Command::new("mstsc").arg(&file).spawn(),
-    };
-    started.map(|_| ()).map_err(|_| "Couldn't Open Remote Desktop".into())
+/// A shortcut's command line: always a window of its own, since it's opened from the desktop.
+pub fn shortcut_args(name: &str, (w, h): (u32, u32)) -> String {
+    format!(r#"--view "{name}" {w} {h} own"#)
 }
 
-/// Alts made before 1.5.1 have Windows' saved login but no RDP Plus account and an old "<name> (Remote Desktop)"
-/// shortcut: copy the saved login into RDP Plus (so `/i:<name>` signs in) and swap the shortcut for the new one.
-fn catch_up_rdp_plus(name: &str, size: (u32, u32)) {
-    if let Some((user, pass)) = system::read_rdp_login(&address(name)) {
-        let _ = system::powershell(RDP_PLUS_PROFILE, &[("POTATO_USER", &user), ("POTATO_PASS", &pass), ("POTATO_ONLY_NEW", "1")]);
-    }
-    let _ = shortcut(name, size, true);   // only fixes ones that exist: one the user deleted stays deleted
-}
-
-/// RDP Plus's command line for the account, the user's own shortcut string with the account's address, name and
-/// size (it signs in with the login Make Account saved for that address).
-pub fn rdp_plus_args(name: &str, (w, h): (u32, u32)) -> String {
-    format!(r#"/v:{} /i:{name} /title:"{name}" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:{w} /h:{h}"#, address(name))
-}
-
-/// A desktop shortcut that opens the account. With RDP Plus (`rdp_plus`) it runs that with the user's string;
-/// without it, Windows' Remote Desktop with the .rdp file. Either works without Potato running.
-pub fn desktop_shortcut(name: &str, size: (u32, u32)) -> Result<bool, String> {
-    shortcut(name, size, false)
-}
-
-/// The first shortcut `Find-AltShortcuts` finds is rewritten and renamed to the alt's name where it is (one in a folder
-/// first, as the user put it there); the rest are duplicates and go. None found: a new one on the desktop (unless only_fix).
-fn shortcut(name: &str, size: (u32, u32), only_fix: bool) -> Result<bool, String> {
-    let file = write_file(name, size)?;
+/// A desktop shortcut that opens the alt, even while Potato is closed. The first one `Find-AltShortcuts` finds is
+/// rewritten and renamed to the alt's name where it is (one in a folder first, as the user put it there); the rest are
+/// duplicates and go.
+pub fn desktop_shortcut(name: &str, size: (u32, u32)) -> Result<(), String> {
     const MAKE: &str = r#"
 $ErrorActionPreference = 'Stop'
-$exe = $env:POTATO_EXE   # rdp_plus(), empty without RDP Plus
 $desk = [Environment]::GetFolderPath('Desktop')
 $found = @(Find-AltShortcuts | Sort-Object { $_.DirectoryName -eq $desk })   # one the user put in a folder wins
-if (-not $found -and $env:POTATO_ONLY_FIX) { return }
 $found | Select-Object -Skip 1 | Remove-Item -Force -ErrorAction SilentlyContinue
 $dir = if ($found) { $found[0].DirectoryName } else { $desk }
 $lnk = Join-Path $dir ($env:POTATO_NAME + '.lnk')
 if ($found -and $found[0].FullName -ne $lnk) { Move-Item $found[0].FullName $lnk -Force }
 $s = (New-Object -ComObject WScript.Shell).CreateShortcut($lnk)
-if ($exe) {
-    $s.TargetPath = $exe
-    $s.Arguments = $env:POTATO_ARGS
-    $s.WorkingDirectory = $env:POTATO_DIR
-    $s.IconLocation = "$exe,0"
-    'plus'
-} else {
-    $s.TargetPath = "$env:windir\System32\mstsc.exe"
-    $s.Arguments = '"' + $env:POTATO_RDP + '"'
-    $s.WorkingDirectory = Split-Path $env:POTATO_RDP
-    $s.IconLocation = "$env:windir\System32\mstsc.exe,0"
-}
-$s.Description = "Opens $env:POTATO_NAME in Remote Desktop with Potato's light settings"
+$s.TargetPath = $env:POTATO_EXE
+$s.Arguments = $env:POTATO_ARGS
+$s.WorkingDirectory = Split-Path $env:POTATO_EXE
+$s.IconLocation = "$env:POTATO_EXE,0"
+$s.Description = "Opens $env:POTATO_NAME"
 $s.Save()
 "#;
-    let dir = store();
-    system::powershell(&format!("{FIND_SHORTCUTS}{MAKE}"), &[("POTATO_NAME", name), ("POTATO_RDP", &file.to_string_lossy()),
-                               ("POTATO_DIR", &dir.to_string_lossy()), ("POTATO_ARGS", &rdp_plus_args(name, size)),
-                               ("POTATO_ADDR", &address(name)), ("POTATO_EXE", &rdp_plus().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default()), ("POTATO_ONLY_FIX", if only_fix { "1" } else { "" })])
-        .map(|out| out.contains("plus")).map_err(|_| "Couldn't Make The Shortcut".into())
+    system::powershell(&format!("{FIND_SHORTCUTS}{MAKE}"), &[("POTATO_NAME", name), ("POTATO_ADDR", &address(name)),
+                               ("POTATO_ARGS", &shortcut_args(name, size)), ("POTATO_EXE", &crate::engine::installed_exe().to_string_lossy())])
+        .map(|_| ()).map_err(|_| "Couldn't Make The Shortcut".into())
+}
+
+/// Take away what Potato set for every alt together, for Uninstall: the desktop shortcuts that open them with Potato
+/// (older Potatos' ran an rdp.exe in its data folder, deleted too),
+/// the lag and picture settings, the hidden names and the skipped privacy page. The alts stay as Windows users.
+pub fn undo_settings(alts: &[String]) -> Result<(), String> {
+    const CLEAR: &str = r#"
+Find-AltShortcuts | Where-Object { (New-Object -ComObject WScript.Shell).CreateShortcut($_.FullName).TargetPath -match '\\potato(\\rdp|[^\\]*)\.exe$' } | Remove-Item -Force -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE' DisablePrivacyExperience -ErrorAction SilentlyContinue
+Remove-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Windows Feeds' EnableFeeds -ErrorAction SilentlyContinue
+exit 0
+"#;
+    for a in alts {
+        system::powershell(&format!("{FIND_SHORTCUTS}{CLEAR}"), &[("POTATO_NAME", a), ("POTATO_ADDR", &address(a))])?;
+    }
+    [Setting::TcpOnly, Setting::Fps60, Setting::Quality, Setting::Compression, Setting::HideAlts].into_iter().try_for_each(|s| set(s, None, alts))
 }
 
 /// Tidy Desktop: pin only File Explorer and the alt's default browser (Windows' taskbar layout policy in the alt's
@@ -690,6 +624,7 @@ if (-not $loaded) { [GC]::Collect(); Start-Sleep 1; reg unload 'HKU\PotatoTidy' 
 pub fn capacity(cores: usize, logical: usize, ram_gb: f64) -> (usize, usize) {
     // one or two threads a core: cores - 2; newer Intel (performance and efficiency cores) has neither
     let cpu = if logical == cores || logical == cores * 2 { cores.saturating_sub(2) } else { logical.saturating_sub(4) / 2 };
+    let ram_gb = (ram_gb * 10.0).round() / 10.0;   // an 8 GB PC reports 7.99
     let reserve = if ram_gb >= 30.0 { 8.0 } else { 4.0 };   // a 32 GB PC shows about 31 GB: the guide's own 31.3 GB example keeps 8
     let ram = ((ram_gb - reserve) / 4.0).floor().max(0.0) as usize;
     (cpu, ram)
@@ -747,12 +682,8 @@ mod tests {
     }
 
     #[test]
-    fn rdp_plus_args_match_the_users_shortcut() {
-        let a = address("Alt1");
-        assert_eq!(rdp_plus_args("Alt1", (1366, 768)),
-                   format!(r#"/v:{a} /i:Alt1 /title:"Alt1" /nodrives /nosound /nowallpaper /o:"keyboardhook:i:0" /w:1366 /h:768"#));
-        assert!(rdp_plus_args("Alt1", (1800, 768)).contains("/w:1800 /h:768"));
-        assert!(rdp_plus_args("Alt1", (1920, 1080)).contains("/w:1920 /h:1080"));
+    fn a_shortcut_opens_one_alt_in_its_own_window() {
+        assert_eq!(shortcut_args("My Alt", (1800, 768)), r#"--view "My Alt" 1800 768 own"#);
     }
 
     #[test]
@@ -769,6 +700,7 @@ mod tests {
 
     #[test]
     fn capacity_follows_the_guide() {
+        assert_eq!(capacity(4, 4, 7.99).1, 1, "an 8 GB PC");
         assert_eq!(capacity(8, 16, 31.3), (6, 5));    // the guide's own examples: 8 cores, 31.3 GB
         assert_eq!(capacity(14, 20, 64.0), (8, 14));  // 20 logical, not double: (20 - 4) / 2
         assert_eq!(capacity(2, 4, 8.0), (0, 1));

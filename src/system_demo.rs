@@ -67,7 +67,7 @@ pub fn clients() -> Vec<Client> {
         pid: 1000 + i as u32, session: *session, sid: format!("S-1-5-21-{i}"), user: name.to_string(), ram: ram(*mb), started: i as u64,
         cpu_time: cpu_time(i as f64),
     }).collect();
-    // Jay plays several Roblox accounts on the desktop with Roblox Account Manager: one client per log the demo
+    // Jay plays several Roblox accounts on the desktop at once: one client per log the demo
     // left in Jay's Roblox\logs, started when its log was made (as a real client makes its log when it opens)
     let logs = std::env::temp_dir().join("potato-demo").join("Jay").join("Roblox").join("logs");
     let mut made: Vec<u64> = std::fs::read_dir(logs).into_iter().flatten().flatten()

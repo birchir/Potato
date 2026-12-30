@@ -143,7 +143,7 @@ impl App {
         let (mut point, mut debloat, mut shutup) = (false, false, false);
         card(ui, "Windows", "", |ui| {
             self.updates_row(ui, e);
-            row(ui, Icon::Undo, "Make A Restore Point", "Lets you undo the two tools below with System Restore. Windows makes one a day at most", |ui, id| {
+            row(ui, Icon::Undo, "Make A Restore Point", "Lets you undo the two tools below with System Restore", |ui, id| {
                 ui.add_enabled_ui(busy.is_none(), |ui| point = action(ui, if busy == Some("point") { "Making" } else { "Make One" }, busy == Some("point")).labelled_by(id).clicked());
             });
             row(ui, Icon::Apps, "Remove Windows Bloat", "Opens the page for Chris Titus Tech's tool. Picking the wrong things in it can break Windows Update or the Store", |ui, id| {

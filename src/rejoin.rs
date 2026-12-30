@@ -9,6 +9,8 @@ pub enum Server {
     Public { place: u64, job: String },
     /// a private server, from a share link (`linkCode`) or a Roblox launch (`accessCode`)
     Private { place: u64, code: String, access: bool },
+    /// a private server, from the newer links (roblox.com/share?code=...&type=Server), which don't say the place
+    Shared { code: String },
 }
 
 impl Server {
@@ -18,6 +20,7 @@ impl Server {
             Server::Public { place, job } => format!("roblox://experiences/start?placeId={place}&gameInstanceId={job}"),
             Server::Private { place, code, access: false } => format!("roblox://experiences/start?placeId={place}&linkCode={code}"),
             Server::Private { place, code, access: true } => format!("roblox://experiences/start?placeId={place}&accessCode={code}"),
+            Server::Shared { code } => format!("roblox://navigation/share_links?code={code}&type=Server"),
         }
     }
 }
@@ -35,11 +38,29 @@ pub fn last_join(log: &str) -> Option<(u64, String)> {
 /// The private server a client was launched into, from its command line.
 pub fn private_server(command_line: &str) -> Option<Server> {
     let text = decode(&decode(command_line));   // the launch link is often URL-encoded inside another URL
+    if text.contains("share_links?") && let Some(code) = param(&text, "code") {
+        return Some(Server::Shared { code });
+    }
     let place = param(&text, "placeId")?.parse().ok()?;
     if let Some(code) = param(&text, "linkCode") {
         return Some(Server::Private { place, code, access: false });
     }
     param(&text, "accessCode").map(|code| Server::Private { place, code, access: true })
+}
+
+/// A private server's link as people copy it from Roblox, either kind, or None when it isn't one.
+pub fn from_link(link: &str) -> Option<Server> {
+    let link = link.trim();
+    if link.starts_with("roblox://") {
+        return private_server(link);
+    }
+    let path = link.trim_start_matches("https://").trim_start_matches("www.").strip_prefix("roblox.com/")?;
+    if path.starts_with("share?") || path.starts_with("share-links?") {
+        return param(path, "type").is_some_and(|t| t == "Server").then(|| param(path, "code")).flatten().map(|code| Server::Shared { code });
+    }
+    // roblox.com/games/<place>/..., or with a language first: roblox.com/de/games/<place>/...
+    let place = path.split_once("games/")?.1.split(['/', '?']).next()?.parse().ok()?;
+    param(path, "privateServerLinkCode").map(|code| Server::Private { place, code, access: false })
 }
 
 /// Where to send a client back to: its private server if it was launched into one, else its last public server.
@@ -57,7 +78,7 @@ pub fn request(id: u64, servers: &[Server]) -> String {
 pub fn read_request(text: &str) -> Option<(u64, Vec<String>)> {
     let mut lines = text.lines();
     let id = lines.next()?.trim().parse().ok()?;
-    let links = lines.map(str::trim).filter(|l| l.strip_prefix("roblox://experiences/start?placeId=")
+    let links = lines.map(str::trim).filter(|l| l.strip_prefix("roblox://experiences/start?placeId=").or_else(|| l.strip_prefix("roblox://navigation/share_links?code="))
         .is_some_and(|rest| rest.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '&' | '='))))
         .map(String::from).collect();
     Some((id, links))
@@ -141,5 +162,19 @@ mod tests {
         let s = server(Some("x -t SECRETTICKET placeId=5&linkCode=12"), None).unwrap();
         assert_eq!(s.link(), "roblox://experiences/start?placeId=5&linkCode=12");
         assert_eq!(Server::Public { place: 7, job: "j-1".into() }.link(), "roblox://experiences/start?placeId=7&gameInstanceId=j-1");
+    }
+
+    #[test]
+    fn saved_private_server_links() {
+        let old = from_link(" https://www.roblox.com/games/1537690962/Bee-Swarm-Simulator?privateServerLinkCode=12345678901234567890 ").unwrap();
+        assert_eq!(old.link(), "roblox://experiences/start?placeId=1537690962&linkCode=12345678901234567890");
+        assert_eq!(from_link("https://www.roblox.com/de/games/7/x?privateServerLinkCode=9"), Some(Server::Private { place: 7, code: "9".into(), access: false }));
+        let new = from_link("https://www.roblox.com/share?code=0a1b2c3d&type=Server").unwrap();
+        assert_eq!(new, Server::Shared { code: "0a1b2c3d".into() });
+        assert_eq!(read_request(&request(1, std::slice::from_ref(&new))).unwrap().1, [new.link()], "the helper opens it");
+        assert_eq!(server(Some(&format!("RobloxPlayerBeta.exe --deeplink {}", new.link())), Some(LOG)), Some(new), "a restart goes back to it");
+        for bad in ["", "https://www.roblox.com/games/7/x", "https://www.roblox.com/share?code=1&type=Profile", "https://evil.com/games/7?privateServerLinkCode=1", "https://roblox.com.evil.com/share?code=1&type=Server", "calc.exe"] {
+            assert_eq!(from_link(bad), None, "{bad}");
+        }
     }
 }

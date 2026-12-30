@@ -76,6 +76,7 @@ pub fn run() {
     let me = crate::system::current_sid();
     let mut m = Maximizer::default();
     let mut jobs = SessionJobs::default();
+    std::thread::spawn(answer);
     crate::rdp::open_startup(&me);   // this login just started: open the alts picked for it
     while !crate::system::app_open_here() {   // the app does all of this for its own login, so there's only one Potato in it
         let config = std::fs::read_to_string(crate::engine::config_path()).map(|t| crate::config::Config::from_json(&t)).unwrap_or_default();
@@ -103,7 +104,7 @@ pub struct SessionJobs {
     multi: Vec<isize>,
 }
 
-/// Multiple Roblox At Once, like Roblox Account Manager: a new Roblox closes the others in its login when it finds
+/// Multiple Roblox At Once: a new Roblox closes the others in its login when it finds
 /// its lock free, so this login keeps the lock's names for as long as the setting is on. Both are taken as mutexes:
 /// holding ROBLOX_singletonEvent as an event stopped working with Roblox's October 2026 builds (Roblox just opens it),
 /// while a mutex by that name makes Roblox's own CreateEvent fail, so every client runs side by side. A name Roblox
@@ -128,18 +129,76 @@ fn hold_multi(on: bool, held: &mut Vec<isize>) {
     }
 }
 
+/// Tells Potato this alt is awake (viewer.rs): when asked, draw a dot in the corner so Windows has a picture to send.
+/// On its own thread, since rejoining can keep the rest of the helper busy for a minute.
+fn answer() {
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, DispatchMessageW, MSG, PM_REMOVE, PeekMessageW, WINDOW_STYLE, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE};
+    let user = std::env::var("USERNAME").unwrap_or_default();
+    let (ask, tell) = (crate::viewer::ask_file(&user), crate::viewer::answer_file(&user));
+    let mut last = String::new();
+    loop {
+        let asked = std::fs::read_to_string(&ask).unwrap_or_default().trim().to_string();
+        if asked != last {
+            const WHITE: WINDOW_STYLE = WINDOW_STYLE(6);   // SS_WHITERECT
+            if let Ok(dot) = unsafe { CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, w!("Static"), None, WS_POPUP | WS_VISIBLE | WHITE, 0, 0, 2, 2, None, None, None, None) } {
+                for _ in 0..10 {
+                    let mut msg = MSG::default();
+                    while unsafe { PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE) }.as_bool() {
+                        unsafe { DispatchMessageW(&msg) };
+                    }
+                    std::thread::sleep(Duration::from_millis(30));
+                }
+                let _ = unsafe { DestroyWindow(dot) };
+            }
+        }
+        let now = format!("{} {asked}", std::process::id());
+        if std::fs::read_to_string(&tell).ok().as_deref() != Some(&now) {
+            let _ = std::fs::create_dir_all(tell.parent().unwrap());
+            let _ = std::fs::write(&tell, now);
+        }
+        last = asked;
+        std::thread::sleep(Duration::from_secs(1));
+    }
+}
+
 /// Tidy Desktop, asked for on the Remote Desktop page: run once per request in this login, as this user.
 fn serve_tidy() {
+    if asked_once("desktop") {
+        let _ = crate::system::powershell(TIDY, &[]);
+    }
+}
+
+/// Roblox, asked for by Set Up: open it, or install it with Roblox's own installer (which opens it when it's done).
+/// Signing in is up to the user, on Roblox's own screen.
+fn serve_roblox() {
+    if asked_once("roblox") {
+        std::thread::spawn(|| {
+            let local = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default());
+            let has = std::fs::read_dir(local.join("Roblox").join("Versions")).into_iter().flatten().flatten().any(|v| v.path().join("RobloxPlayerBeta.exe").is_file());
+            if has && crate::system::launch("roblox://navigation/home") {
+                return;
+            }
+            let Some(exe) = crate::engine::fetch("https://www.roblox.com/download/client?os=win", 300) else { return };
+            let file = std::env::temp_dir().join("RobloxPlayerInstaller.exe");
+            if std::fs::write(&file, exe).is_ok() {
+                let _ = std::process::Command::new(&file).status();
+                let _ = std::fs::remove_file(&file);
+            }
+        });
+    }
+}
+
+/// Whether `<folder>/<user>.txt` in Potato's shared folder holds a request this login hasn't done yet. An alt can't delete
+/// it there, so what's done is remembered in the alt's own profile, first, so one that fails can't run every second.
+fn asked_once(folder: &str) -> bool {
     let user = std::env::var("USERNAME").unwrap_or_default().to_lowercase();
-    let Ok(id) = std::fs::read_to_string(crate::engine::config_path().with_file_name("desktop").join(format!("{user}.txt"))) else { return };
-    // the request sits in Potato's shared folder, which an alt can't delete from: remember what's done in its own profile
-    let done = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("Potato").join("desktop-done.txt");
+    let Ok(id) = std::fs::read_to_string(crate::engine::config_path().with_file_name(folder).join(format!("{user}.txt"))) else { return false };
+    let done = PathBuf::from(std::env::var("LOCALAPPDATA").unwrap_or_default()).join("Potato").join(format!("{folder}-done.txt"));
     if std::fs::read_to_string(&done).is_ok_and(|d| d.trim() == id.trim()) {
-        return;
+        return false;
     }
     let _ = std::fs::create_dir_all(done.parent().unwrap());
-    let _ = std::fs::write(&done, id.trim());   // first, so a script that fails can't run again every second
-    let _ = crate::system::powershell(TIDY, &[]);
+    std::fs::write(&done, id.trim()).is_ok()
 }
 
 /// Dark mode, no transparency, a black background, a bare taskbar (no search, Task View, news, People or chat).
@@ -188,6 +247,7 @@ pub fn session_tick(me: &str, jobs: &mut SessionJobs) {
     mute(a.on && a.mute, &mut jobs.muted);
     hold_multi(a.on && a.multi_roblox, &mut jobs.multi);
     serve_tidy();
+    serve_roblox();
 
     let mut windows: Vec<isize> = Vec::new();
     unsafe {

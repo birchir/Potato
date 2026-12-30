@@ -17,6 +17,8 @@ pub struct Win {
     pub pid: u32,
     pub kind: Kind,
     pub minimized: bool,
+    /// how its connection is doing, for an alt open inside Potato (None: any other window)
+    pub link: Option<crate::stage::Link>,
 }
 
 /// The title Potato gives an account's Remote Desktop window.
@@ -25,7 +27,7 @@ pub fn rdp_title(name: &str) -> String {
 }
 
 /// Which account a Remote Desktop window is signed in to, from its title: Potato's "<name> - Remote Desktop",
-/// RDP Plus's `/title:"<name>"`, or Windows' own "<address> - Remote Desktop Connection" ("<file> - <address> - ..."
+/// just the name, or Windows' own "<address> - Remote Desktop Connection" ("<file> - <address> - ..."
 /// when opened from an .rdp file).
 pub fn rdp_account(title: &str, accounts: &[String]) -> Option<String> {
     let parts: Vec<&str> = title.split(" - ").map(str::trim).collect();
@@ -79,7 +81,7 @@ mod tests {
         assert_eq!(rdp_account("Alt1 - Remote Desktop", &names), Some("Alt1".into()));
         assert_eq!(rdp_account(&format!("Alt2 - {addr} - Remote Desktop Connection"), &names), Some("Alt2".into()), "opened from Alt2.rdp");
         assert_eq!(rdp_account("192.168.1.5 - Remote Desktop Connection", &names), None);
-        assert_eq!(rdp_account("Alt2", &names), Some("Alt2".into()), "RDP Plus /title:\"Alt2\"");
+        assert_eq!(rdp_account("Alt2", &names), Some("Alt2".into()));
         assert_eq!(rdp_account("alt1", &names), Some("Alt1".into()));
         assert_eq!(rdp_account("Alt10", &names), None, "not a different account's name");
         assert_eq!(rdp_label("127.0.0.9 - Remote Desktop Connection"), "127.0.0.9");

@@ -32,3 +32,9 @@ pub mod preview;
 #[cfg(not(windows))]
 #[path = "preview_demo.rs"]
 pub mod preview;
+pub mod relay;
+pub mod stage;
+pub mod setup;
+pub mod watch;
+#[cfg(windows)]
+pub mod viewer;

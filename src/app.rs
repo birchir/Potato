@@ -18,8 +18,11 @@ use crate::widgets::*;
 mod accounts;
 mod overview;
 mod performance;
+mod play;
 mod rdps;
+mod servers;
 mod settings;
+mod setup;
 
 pub fn run() -> eframe::Result {
     crate::system::enable_privileges();
@@ -41,6 +44,9 @@ enum Page {
     RemoteDesktop,
     Performance,
     Settings,
+    /// an alt, played inside Potato
+    Play(String),
+    Setup,
 }
 
 /// The smallest each live picture on the Overview may be at each size, in points: as many fit across as can,
@@ -61,10 +67,22 @@ pub struct App {
     /// the alt Remove was clicked on once, and when
     confirm_remove: Option<(String, Instant)>,
     update_dismissed: bool,
-    /// alts the user clicked Open on while RDP Plus is missing, with their sizes: the banner asks to download it first
-    ask_plus: Option<Vec<(String, (u32, u32))>>,
-    /// said Not Now: open alts the old way for the rest of this run, without asking again
-    plus_declined: bool,
+    /// Uninstall was clicked once, and when
+    confirm_uninstall: Option<Instant>,
+    /// where Back goes from an alt or Set Up
+    back: Page,
+    /// which alt is played and which previews show, told to each alt's window
+    stage: crate::stage::Stage,
+    /// the last alt opened, and when: its page waits for it instead of saying it's closed
+    opened: Option<(String, Instant)>,
+    /// Set Up: each alt's Roblox, the restore point (both looked at every 2 seconds) and how many alts to make
+    roblox: HashMap<String, crate::setup::Roblox>,
+    roblox_at: Option<Instant>,
+    has_point: bool,
+    how_many: usize,
+    /// the boxes for a new private server
+    server_name: String,
+    server_link: String,
     /// what's typed in each account's FPS box
     fps_text: HashMap<String, String>,
     /// what's typed in the boxes whose value only counts once it's complete (a time, a link)
@@ -130,8 +148,16 @@ impl App {
             confirm_restart: None,
             confirm_remove: None,
             update_dismissed: false,
-            ask_plus: None,
-            plus_declined: false,
+            confirm_uninstall: None,
+            back: Page::Overview,
+            stage: crate::stage::Stage::start(hwnd),
+            opened: None,
+            roblox: HashMap::new(),
+            roblox_at: None,
+            has_point: false,
+            how_many: 2,
+            server_name: String::new(),
+            server_link: String::new(),
             fps_text: HashMap::new(),
             shutdown_text: None,
             webhook_text: None,
@@ -233,6 +259,7 @@ impl eframe::App for App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(((screen.x - size.x) / 2.0).max(0.0), 0.0)));
             }
         }
+        self.stage.own_windows(e.config.own_windows);
         let page_before = self.page.clone();
         ui.input(|i| {   // Ctrl+1 to Ctrl+5: the pages, in the side menu's order
             use egui::Key::*;
@@ -245,6 +272,11 @@ impl eframe::App for App {
         egui::Panel::left("side").exact_size(if ui.ctx().content_rect().width() < 1060.0 { SLIM } else { SIDE }).resizable(false).show_separator_line(false)
             .frame(Frame::new().fill(CHROME)).show(ui, |ui| self.side_menu(ui, &e));
         egui::CentralPanel::default().frame(Frame::new().fill(CANVAS)).show(ui, |ui| {
+            if let Page::Play(name) = self.page.clone() {
+                self.play_page(ui, &mut e, &name);
+                return;
+            }
+            self.stage.leave();
             if matches!(self.page, Page::Accounts | Page::Account(_)) {
                 let full = ui.available_rect_before_wrap();
                 self.paint_field(ui, full);
@@ -277,7 +309,8 @@ impl eframe::App for App {
                     self.banner(ui, &e);
                     match self.page.clone() {
                         Page::Overview => self.overview_page(ui, &mut e),
-                        Page::Accounts | Page::Account(_) => {}
+                        Page::Accounts | Page::Account(_) | Page::Play(_) => {}
+                        Page::Setup => self.setup_page(ui, &mut e),
                         Page::RemoteDesktop => self.rdp_page(ui, &mut e),
                         Page::Performance => self.performance_page(ui, &mut e),
                         Page::Settings => self.settings_page(ui, &mut e),
@@ -344,7 +377,11 @@ impl App {
             side_title(ui, "Pages");
         }
         let rdp_warn = e.rdp.lock().unwrap().reverted(e.config.rdp_patched);
-        let here = if matches!(self.page, Page::Account(_)) { Page::Accounts } else { self.page.clone() };
+        let here = match &self.page {
+            Page::Account(_) => Page::Accounts,
+            Page::Play(_) | Page::Setup => self.back.clone(),
+            p => p.clone(),
+        };
         let pages = [
             (Icon::Home, "Overview", Page::Overview, false),
             (Icon::People, "Accounts", Page::Accounts, false),
@@ -443,6 +480,9 @@ impl App {
         *busy = Some(name);
         let (engine, flag, ctx) = (self.engine.clone(), self.busy.clone(), ctx.clone());
         std::thread::spawn(move || {
+            if name == "power" {
+                crate::setup::point_first();
+            }
             work(&mut engine.lock().unwrap());
             *flag.lock().unwrap() = None;
             ctx.request_repaint();
@@ -472,7 +512,6 @@ impl App {
 
     fn banner(&mut self, ui: &mut Ui, e: &Engine) {
         self.rdp_banner(ui, e);
-        self.plus_banner(ui, e);
         let state = e.update.lock().unwrap().clone();
         let (title, note) = match &state {
             UpdateState::None => return,

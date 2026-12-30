@@ -17,7 +17,7 @@ pub fn basic_settings(local: &Path) -> Option<PathBuf> {
 }
 
 /// Every Fast Flag file Roblox could read for this user: one per installed Roblox version, plus the ones
-/// Bloxstrap and Fishstrap copy into each launch.
+/// some launchers copy into each launch.
 pub fn flag_files(local: &Path) -> Vec<PathBuf> {
     let mut out = version_flag_files(&local.join("Roblox").join("Versions"));
     for launcher in ["Bloxstrap", "Fishstrap"] {
@@ -213,7 +213,7 @@ pub fn client_log(local: &Path, started: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&fs::read(best.1).ok()?).into_owned())
 }
 
-/// The Roblox user id a client plays as and the game it's in (its universe), from its log (the line Bloxstrap reads
+/// The Roblox user id a client plays as and the game it's in (its universe), from its log (the line launchers read
 /// too: `[FLog::GameJoinLoadTime] Report game_join_loadtime: ... universeid:N, ... userid:N`). It's there once the
 /// client has joined a game; several Roblox accounts under one Windows user each have their own log.
 pub fn log_join(log: &str) -> Option<(u64, Option<u64>)> {

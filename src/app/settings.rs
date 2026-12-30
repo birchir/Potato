@@ -27,7 +27,9 @@ impl App {
     /// Notifications, the Discord report and Potato itself.
     pub(super) fn settings_page(&mut self, ui: &mut Ui, e: &mut Engine) {
         page_head(ui, "Settings", &format!("Potato {}", env!("CARGO_PKG_VERSION")), |_| {});
-        let (mut test, mut restore) = (false, false);
+        let (mut test, mut restore, mut uninstall) = (false, false, false);
+        let sure = self.confirm_uninstall.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+        let busy = *self.busy.lock().unwrap();
         let c = &mut e.config;
         let webhook_text = &mut self.webhook_text;
         card(ui, "Discord", "", |ui| {
@@ -57,6 +59,11 @@ impl App {
             row(ui, Icon::Undo, "Undo Everything Potato Changed", "Puts every Roblox file back the way it was and turns Potato off on every account", |ui, id| {
                 restore = action(ui, "Undo All", false).labelled_by(id).clicked();
             });
+            row(ui, Icon::Delete, "Uninstall Potato", "Puts Roblox and Windows back to how they come, then deletes Potato. Your alts stay as Windows accounts: remove them on the RDPs page first if you don't want them", |ui, id| {
+                ui.add_enabled_ui(busy.is_none(), |ui| {
+                    uninstall = action(ui, if busy == Some("uninstall") { "Uninstalling" } else if sure { "Click Again" } else { "Uninstall" }, busy == Some("uninstall")).labelled_by(id).clicked();
+                });
+            });
             row(ui, Icon::Exit, "Quit Potato", "Closing the window only minimizes it, so Potato keeps working", |ui, id| {
                 if action(ui, "Quit", false).labelled_by(id).clicked() {
                     #[cfg(windows)]
@@ -69,6 +76,19 @@ impl App {
         if test {
             e.send_report_now();
             e.note = "Sending An Update To Discord".into();
+        }
+        if uninstall && !sure {
+            self.confirm_uninstall = Some(Instant::now());
+            ui.ctx().request_repaint_after(Duration::from_secs(4));
+        } else if uninstall {
+            self.confirm_uninstall = None;
+            *self.busy.lock().unwrap() = Some("uninstall");
+            let (engine, flag, ctx) = (self.engine.clone(), self.busy.clone(), ui.ctx().clone());
+            std::thread::spawn(move || {
+                Engine::uninstall(&engine);
+                *flag.lock().unwrap() = None;
+                ctx.request_repaint();
+            });
         }
         if restore {
             e.restore();

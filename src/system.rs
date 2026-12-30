@@ -171,6 +171,11 @@ pub fn clients() -> Vec<Client> {
     pids_named(ROBLOX_EXE).into_iter().map(client).collect()
 }
 
+/// Processes whose exe name starts with this (lowercase): a downloaded Potato may be "potato (1).exe".
+pub fn pids_starting(name: &str) -> Vec<u32> {
+    all_processes().into_iter().filter(|(_, exe)| exe.starts_with(name)).map(|(pid, _)| pid).collect()
+}
+
 /// Every running process with this exe name, in any session.
 pub fn pids_named(exe: &str) -> Vec<u32> {
     pids_of(&[exe])
@@ -188,6 +193,11 @@ pub fn trim_rdps(exes: &[&str]) {
 }
 
 fn pids_of(exes: &[&str]) -> Vec<u32> {
+    all_processes().into_iter().filter(|(_, name)| exes.iter().any(|x| name.eq_ignore_ascii_case(x))).map(|(pid, _)| pid).collect()
+}
+
+/// Every process and its exe's name, lowercase.
+fn all_processes() -> Vec<(u32, String)> {
     let mut out = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
@@ -195,10 +205,7 @@ fn pids_of(exes: &[&str]) -> Vec<u32> {
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            let name = String::from_utf16_lossy(&e.szExeFile[..len]);
-            if exes.iter().any(|x| name.eq_ignore_ascii_case(x)) {
-                out.push(e.th32ProcessID);
-            }
+            out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
             ok = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -375,7 +382,7 @@ pub fn current_sid() -> String {
     unsafe { owner(GetCurrentProcess()) }.map(|(sid, _)| sid).unwrap_or_default()
 }
 
-/// Move a client's memory out to the page file, like Mem Reduct does. Roblox pulls back what it uses.
+/// Move a client's memory out to the page file, Roblox pulls back what it uses.
 pub fn trim(pid: u32) -> bool {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_QUERY_INFORMATION, false, pid) else { return false };
@@ -436,7 +443,7 @@ pub fn windows_11() -> bool {
     }) >= 22000
 }
 
-/// Set a client's priority, cores and Efficiency Mode, like Process Lasso. Returns false if Windows refused.
+/// Set a client's priority, cores and Efficiency Mode. Returns false if Windows refused.
 pub fn set_cpu(pid: u32, cpu: &Cpu) -> bool {
     unsafe {
         let Ok(h) = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, pid) else { return false };
@@ -515,7 +522,7 @@ pub fn clean_standby() -> bool {
     unsafe { NtSetSystemInformation(SYSTEM_MEMORY_LIST_INFORMATION, &cmd as *const u32 as *const c_void, 4) >= 0 }
 }
 
-/// A Windows notification from Potato's tray icon, like Mem Reduct's (Windows shows tray balloons as toasts).
+/// A Windows notification from Potato's tray icon (Windows shows tray balloons as toasts).
 pub fn notify(text: &str) {
     use windows::Data::Xml::Dom::XmlDocument;
     use windows::UI::Notifications::{ToastNotification, ToastNotificationManager};
@@ -676,6 +683,17 @@ pub fn save_rdp_login(host: &str, user: &str, password: &str) -> bool {
         ..Default::default()
     };
     unsafe { CredWriteW(&cred, 0) }.is_ok()
+}
+
+/// The port Remote Desktop listens on (3389 unless someone changed it).
+pub fn rdp_port() -> u16 {
+    use windows::Win32::System::Registry::RRF_RT_REG_DWORD;
+    let (mut port, mut size) = (0u32, 4u32);
+    let ok = unsafe {
+        RegGetValueW(HKEY_LOCAL_MACHINE, w!("SYSTEM\\CurrentControlSet\\Control\\Terminal Server\\WinStations\\RDP-Tcp"), w!("PortNumber"),
+                     RRF_RT_REG_DWORD, None, Some(&mut port as *mut _ as *mut c_void), Some(&mut size))
+    }.is_ok();
+    if ok && port > 0 { port as u16 } else { 3389 }
 }
 
 /// Tick "Don't ask me again for connections to this computer" for a loopback address, so opening Potato's

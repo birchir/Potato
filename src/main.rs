@@ -16,6 +16,16 @@ fn main() -> eframe::Result {
             }
         });
     }
+    let args: Vec<String> = std::env::args().collect();
+    if let [_, view, name, w, h, rest @ ..] = &args[..] && view == "--view" {   // one alt's window (viewer.rs)
+        #[cfg(windows)]
+        if let Err(e) = potato::viewer::run(name, (w.parse().unwrap_or(1366), h.parse().unwrap_or(768)), rest == ["own"]) {
+            system::notify(&format!("Couldn't open {name}: {}", e.message()));
+        }
+        #[cfg(not(windows))]
+        let _ = (name, w, h, rest);
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--helper") {
         helper::run();   // runs as each logged-on user, without admin
         return Ok(());

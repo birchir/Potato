@@ -82,7 +82,7 @@ pub struct Engine {
     /// restarts and crash rejoins per account, for the report
     pub restarts: HashMap<String, u32>,
     /// the Roblox user id each client plays as (PID -> id), from its log; several Roblox accounts can share
-    /// one Windows user (Roblox Account Manager), and each can have its own CPU settings
+    /// one Windows user, and each can have its own CPU settings
     pub roblox_ids: HashMap<u32, u64>,
     /// the game each client is in (PID -> universe id), from the same log line
     pub games: HashMap<u32, u64>,
@@ -209,6 +209,7 @@ impl Engine {
             on_change();
             std::thread::sleep(Duration::from_millis(500));
         });
+        std::thread::spawn(crate::setup::point_first);
         let me = engine.lock().unwrap().me.clone();
         std::thread::spawn(move || {
             let mut jobs = helper::SessionJobs::default();
@@ -392,7 +393,7 @@ impl Engine {
         let pids: HashSet<u32> = self.clients.iter().map(|c| c.pid).collect();
         self.cpu_set.retain(|pid, _| pids.contains(pid));
         // Remote Desktop windows and AutoHotkey macros on the cores Roblox doesn't use (the guide's core affinity)
-        let helpers: Vec<u32> = HELPER_EXES.iter().flat_map(|exe| system::pids_named(exe)).collect();
+        let helpers: Vec<u32> = HELPER_EXES.iter().flat_map(|exe| system::pids_named(exe)).chain(crate::preview::viewer_pids()).collect();
         for &pid in &helpers {
             let want = (helper_mask != 0).then_some(helper_mask);
             if self.helper_set.get(&pid).copied().unwrap_or(None) != want
@@ -406,7 +407,7 @@ impl Engine {
             let a = self.account_of(c);
             (c.pid, if a.on { a.cpu_limit } else { 0 })
         }).collect();
-        caps.extend(system::pids_named("mstsc.exe").into_iter().map(|pid| (pid, self.config.rdp_cpu_limit)));
+        caps.extend(system::pids_named("mstsc.exe").into_iter().chain(crate::preview::viewer_pids()).map(|pid| (pid, self.config.rdp_cpu_limit)));
         let pids: HashSet<u32> = caps.iter().map(|c| c.0).collect();
         for &(pid, want) in &caps {
             let had = self.jobs.get(&pid).map_or(0, |j| j.0);
@@ -781,7 +782,44 @@ impl Engine {
         self.last_tick = None;
     }
 
-    /// A System Restore point, so the advanced tools can be undone. Windows makes at most one a day.
+    /// Send an alt to its saved private server: its Roblox closes, and its login opens the link as soon as it's on.
+    pub fn join(&mut self, alt: &str) {
+        let (Some(server), Some(sid)) = (self.config.server(alt), self.profiles.iter().find(|p| p.name.eq_ignore_ascii_case(alt)).map(|p| p.sid.clone())) else {
+            self.note = format!("Open Roblox In {alt} Once First");
+            return;
+        };
+        if self.send_rejoins(&[(sid.as_str(), vec![server])]) == 0 {
+            self.note = "Couldn't Send The Alt There".into();
+            return;
+        }
+        let close: Vec<u32> = self.clients.iter().filter(|c| c.sid == sid).map(|c| c.pid).collect();
+        self.closed_by_us.extend(close.iter().copied());
+        for pid in close {
+            system::close(pid);
+        }
+        self.note = format!("{alt} Is Joining");
+        self.last_tick = None;
+    }
+
+    /// Uninstall: everything back, then Potato deletes itself. If Windows refuses something, Potato stays and says so.
+    /// Windows takes a while, so the engine is only held for Potato's own part and the window keeps answering.
+    pub fn uninstall(engine: &Mutex<Engine>) {
+        let (alts, light) = {
+            let mut e = engine.lock().unwrap();
+            let light = std::mem::take(&mut e.config.light_rdps);   // undone below, where it can be waited for
+            e.restore();
+            e.config.upload_kbps = 0;
+            e.apply_upload_cap();
+            let alts = e.rdp.lock().unwrap().accounts.clone();
+            (alts, light)
+        };
+        let undone = if light { crate::light::apply(false, true) } else { Ok(()) }.and_then(|()| crate::setup::undo_windows(&alts));
+        match undone {
+            Ok(()) => crate::setup::delete_potato(),
+            Err(m) => engine.lock().unwrap().note = format!("Potato Is Still Here: {m}"),
+        }
+    }
+
     /// Remember a patched Remote Desktop, and warn once each time Windows undoes it.
     fn watch_rdp(&mut self) {
         let r = self.rdp.lock().unwrap().clone();
@@ -801,9 +839,7 @@ impl Engine {
     }
 
     pub fn restore_point(&mut self) {
-        let ok = system::run("powershell", &["-NoProfile", "-NonInteractive", "-Command",
-            "Enable-ComputerRestore -Drive \"$env:SystemDrive\\\"; Checkpoint-Computer -Description 'Before Potato Tweaks' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop"]);
-        self.note = if ok { "Made A Restore Point" } else { "Couldn't Make A Restore Point" }.into();
+        self.note = if crate::setup::restore_point() { "Made A Restore Point" } else { "Couldn't Make A Restore Point" }.into();
     }
 
     pub fn restore(&mut self) {
@@ -912,6 +948,9 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
         r.busy = busy.or(r.busy);
     }
     std::thread::spawn(move || {
+        if busy.is_some() {
+            crate::setup::point_first();
+        }
         let done = work();
         let mut fresh = crate::rdp::look();
         let mut r = rdp.lock().unwrap();
@@ -929,7 +968,8 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
                 "heavy" => "Lighter RDPs Is Off",
                 "expire" => "Every Account Now Never Expires",
                 "repair" => "Repaired The RDP Service",
-                "plus" => "RDP Plus Is Ready",
+                "alts" => "Your Alts Are Ready",
+                "again" => "Restarted The Alt",
                 _ => "Done",
             }.to_string()).or(r.msg.take()),
         };

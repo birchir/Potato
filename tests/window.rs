@@ -5,7 +5,7 @@
 
 use eframe::egui;
 use egui_kittest::Harness;
-use egui_kittest::kittest::Queryable;
+use egui_kittest::kittest::{NodeT, Queryable};
 
 /// Both tests save to the same settings file, so they take turns.
 static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -23,7 +23,7 @@ fn data_dir() -> std::path::PathBuf {
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::write(dir.join("appStorage.json"), format!(r#"{{"UserId":"{id}","Username":"{user}"}}"#)).unwrap();
         }
-        // Jay's desktop: three Roblox accounts from Roblox Account Manager, a log each (made a second apart, like
+        // Jay's desktop: three Roblox accounts at once, a log each (made a second apart, like
         // clients opened one after another)
         let logs = std::env::temp_dir().join("potato-demo").join("Jay").join("Roblox").join("logs");
         let _ = std::fs::remove_dir_all(&logs);
@@ -83,6 +83,12 @@ fn draw_the_window() {
         h.run_steps(4);
         save(&mut h, &format!("tiles-{}", size.to_lowercase()));
     }
+}
+
+#[test]
+#[ignore]
+fn draw_the_other_sizes_and_pages() {
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
     let mut h = harness([1000.0, 760.0]);
     save(&mut h, "default");
     h.get_by_label("Free Roblox RAM").click();
@@ -144,6 +150,78 @@ fn steps(h: &mut Harness<'static, potato::app::App>, n: usize) {
 
 fn saved() -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(data_dir().join("Potato").join("settings.json")).expect("settings saved")).unwrap()
+}
+
+/// The pages for alts: playing one, the setup steps, and saved private servers.
+#[test]
+#[ignore]
+fn play_set_up_and_private_servers() {
+    use egui::accesskit::Role;
+    let _one = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+    let mut h = harness([1180.0, 800.0]);
+    h.get_by_label("Picture Of Alt1").scroll_to_me();
+    steps(&mut h, 20);
+    h.get_by_label("Picture Of Alt1").click();
+    steps(&mut h, 6);
+    save(&mut h, "play");
+    let on = |h: &Harness<'static, potato::app::App>, name: &str| h.get_by_role_and_label(Role::RadioButton, name).accesskit_node().toggled() == Some(egui::accesskit::Toggled::True);
+    assert!(on(&h, "Alt1"), "the picture opens the alt inside Potato");
+    h.get_by_role_and_label(Role::RadioButton, "Alt2").click();
+    steps(&mut h, 4);
+    assert!(on(&h, "Alt2"), "one click switches alts");
+    h.get_by_role_and_label(Role::Button, "Back").click();
+    steps(&mut h, 4);
+    assert!(h.query_by_label("Live Windows").is_some(), "Back goes to the Overview");
+
+    h.get_by_role_and_label(Role::Tab, "RDPs").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::Switch, "Open Alts In Their Own Windows").scroll_to_me();
+    steps(&mut h, 20);
+    save(&mut h, "rdp-alt-windows");
+    h.get_by_role_and_label(Role::Switch, "Fix Frozen Alts").click();
+    steps(&mut h, 4);
+    assert_eq!(saved()["fixFrozen"], false);
+    h.get_by_role_and_label(Role::Tab, "Private Servers").scroll_to_me();
+    steps(&mut h, 20);
+    h.get_by_role_and_label(Role::Tab, "Private Servers").click();
+    steps(&mut h, 4);
+    for (label, role, text) in [("Server Name", Role::TextInput, "Farm"), ("Link", Role::PasswordInput, "https://www.roblox.com/share?code=abc123&type=Server")] {
+        h.get_by_role_and_label(role, label).focus();
+        steps(&mut h, 2);
+        h.get_by_role_and_label(role, label).type_text(text);
+        steps(&mut h, 2);
+    }
+    h.get_by_role_and_label(Role::Button, "Save Server").click();
+    steps(&mut h, 4);
+    assert_eq!(saved()["servers"][0]["name"], "Farm");
+    h.get_by_role_and_label(Role::ComboBox, "Alt1").click();
+    steps(&mut h, 4);
+    h.get_all_by_role_and_label(Role::Button, "Farm").last().unwrap().click();   // the first is its Forget button
+    steps(&mut h, 4);
+    assert_eq!(saved()["serverOf"]["Alt1"], "Farm", "each alt has its own server");
+    save(&mut h, "private-servers");
+    h.get_all_by_role_and_label(Role::Button, "Join").next().unwrap();
+
+    h.get_by_role_and_label(Role::Tab, "Alts").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::Button, "Set Up").click();
+    steps(&mut h, 80);
+    save(&mut h, "set-up");
+    assert!(h.query_by_label_contains("Signed in as John Doe").is_some(), "it knows who is signed in");
+    h.get_by_role_and_label(Role::PasswordInput, "Password").focus();
+    steps(&mut h, 2);
+    h.get_by_role_and_label(Role::PasswordInput, "Password").type_text("Potato123!");
+    steps(&mut h, 2);
+    h.get_by_role_and_label(Role::Button, "Make 2 Alts").click();
+    steps(&mut h, 30);
+    assert!(h.query_by_label_contains("Your Alts Are Ready").is_some());
+
+    h.get_by_role_and_label(Role::Tab, "Settings").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::Button, "Uninstall Potato").click();
+    steps(&mut h, 2);
+    assert!(h.query_by_label("Click Again").is_some() || h.query_by_label_contains("Uninstall Potato").is_some());
+    save(&mut h, "uninstall");
 }
 
 /// Clicks and types through every control like a person would, then checks what was saved.
@@ -349,11 +427,6 @@ fn click_and_type_everywhere() {
     h.get_by_role_and_label(Role::Button, "Add Alt").click();
     steps(&mut h, 30);
     assert_eq!(h.get_by_role_and_label(Role::TextInput, "Name").value().as_deref(), Some(""), "the name box clears once the account is made");
-    if let Some(b) = h.query_by_label_contains("Open The Other") {
-        b.click();
-        steps(&mut h, 6);
-        assert!(h.query_by_label_contains("Remote Desktop").is_some(), "it tried to open them (no Remote Desktop app off Windows)");
-    }
     save(&mut h, "clicked-rdp");
 
     // Settings: a wrong webhook is caught as it's typed

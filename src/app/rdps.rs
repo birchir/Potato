@@ -1,38 +1,7 @@
-//! RDPs: alts, remote desktop repairs and RDP Plus.
+//! RDPs: alts, their private servers and Remote Desktop repairs.
 use super::*;
 
 impl App {
-    /// The ask from `open_alts`: download RDP Plus (then open the alts with it), or open them the old way.
-    pub(super) fn plus_banner(&mut self, ui: &mut Ui, e: &Engine) {
-        let Some(want) = self.ask_plus.clone() else { return };
-        let (busy, plus) = { let r = e.rdp.lock().unwrap(); (r.busy == Some("plus"), r.plus) };
-        if plus && !busy {
-            self.ask_plus = None;   // downloaded (and the alts opened): a failed download keeps the ask up to try again
-            return;
-        }
-        let mut answered = false;
-        Self::notice(ui, false, "Download RDP Plus?",
-            "Potato opens alts with Remote Desktop Plus: signed in by itself, each window named after its alt. It's free and small (260 KB).", |ui| {
-            if button(ui, None, if busy { "Downloading" } else { "Download RDP Plus" }, busy, true).clicked() {
-                let open = want.clone();
-                engine::refresh_rdp(e.rdp.clone(), Some("plus"), move || {
-                    crate::rdp::download_rdp_plus()?;
-                    open.iter().try_for_each(|(n, s)| crate::rdp::open(n, *s))
-                });
-            }
-            if !busy && link(ui, "Not Now").clicked() {
-                self.plus_declined = true;
-                for (n, s) in &want {
-                    let _ = crate::rdp::open(n, *s);
-                }
-                answered = true;
-            }
-        });
-        if answered {
-            self.ask_plus = None;
-        }
-    }
-
     /// Windows undid Multiple RDPs (an update put its own file back): say so on
     /// every page, with the fix.
     pub(super) fn rdp_banner(&mut self, ui: &mut Ui, e: &Engine) {
@@ -62,20 +31,18 @@ impl App {
         }
     }
 
-    /// Open alts: through RDP Plus, or when it's missing, ask to download it first (the banner below) instead of
-    /// quietly opening Windows' plain Remote Desktop.
+    /// Open alts, inside Potato unless the setting says otherwise. One alone is shown right away.
     pub(super) fn open_alts(&mut self, e: &mut Engine, names: Vec<String>) {
-        let want: Vec<_> = names.into_iter().map(|n| { let s = e.config.rdp_size(&n); (n, s) }).collect();
-        if want.is_empty() {
-            return;
-        }
-        if !e.rdp.lock().unwrap().plus && !self.plus_declined {
-            self.ask_plus = Some(want);
-            return;
-        }
-        for (name, size) in want {
-            if let Err(m) = crate::rdp::open(&name, size) {
+        for name in &names {
+            if let Err(m) = crate::rdp::open(name, e.config.rdp_size(name)) {
                 e.note = m;
+                return;
+            }
+        }
+        if let [name] = &names[..] {
+            self.opened = Some((name.clone(), Instant::now()));
+            if !e.config.own_windows {
+                self.play(name.clone());
             }
         }
     }
@@ -97,13 +64,17 @@ impl App {
                 if button(ui, Some(Icon::Plus), "New Alt", false, true).on_hover_text("Makes a Windows account for an alt, or adds one you already have").clicked() {
                     self.adding = !self.adding;
                 }
+                if button(ui, Some(Icon::Wrench), "Set Up", false, false).on_hover_text("Step by step: the PC, the alts, and signing each one in to Roblox").clicked() {
+                    self.back = self.page.clone();
+                    self.page = Page::Setup;
+                }
                 let closed = r.accounts.iter().filter(|a| !self.wins.iter().any(|w| w.kind == Kind::Rdp((*a).clone()))).count();
                 if r.accounts.len() > 1 && closed > 0 {
                     open_all = button(ui, Some(Icon::Windows), &format!("Open The Other {closed}"), false, false).clicked();
                 }
             }
         });
-        tabs(ui, &mut self.rdp_tab, &["Alts", "Multiple RDPs", "Lag And Picture"]);
+        tabs(ui, &mut self.rdp_tab, &["Alts", "Private Servers", "Multiple RDPs", "Lag And Picture"]);
         if self.rdp_tab == 0 {
             let limit = if by_ram <= by_cpu { format!("RAM, {ram_gb:.0} GB") } else { format!("CPU, {} threads", e.cores) };
             let mut items = vec![("This PC Can Run", format!("About {can} at once")), ("Open Now", format!("{open_now} of {}", r.accounts.len())), ("Limited By", limit)];
@@ -142,7 +113,7 @@ impl App {
                 }
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for name in &r.accounts {
-                    let win = self.wins.iter().find(|w| w.kind == Kind::Rdp(name.clone())).map(|w| w.hwnd);
+                    let win = self.wins.iter().find(|w| w.kind == Kind::Rdp(name.clone())).map(|w| (w.hwnd, w.link.is_some()));
                     let pic = self.avatars.texture(ui.ctx(), name);
                     let (rect, _) = ui.allocate_exact_size(vec2(full, 72.0), Sense::hover());
                     let mid = rect.center().y;
@@ -187,7 +158,7 @@ impl App {
                         });
                     } else {
                         match win {
-                            Some(h) => if action(ui, "Show", false).on_hover_text("Goes to this alt's window").clicked() { show = Some(h); },
+                            Some((h, inside)) => if action(ui, "Show", false).on_hover_text("Shows this alt").clicked() { show = Some((h, inside, name.clone())); },
                             None => if primary(ui, "Open").clicked() { open = Some(name.clone()); },
                         }
                     }
@@ -197,7 +168,16 @@ impl App {
                 }
             });
         }
+        if self.rdp_tab == 0 {
+            card(ui, "Alt Windows", "", |ui| {
+                switch_row(ui, Icon::Restart, "Fix Frozen Alts", "Connects an alt again when it stops responding, and restarts it if that doesn't help. Turn on Rejoin After A Crash too and its Roblox comes back by itself", &mut e.config.fix_frozen);
+                switch_row(ui, Icon::Window, "Open Alts In Their Own Windows", "Lowers Performance: A normal window for each alt instead of playing them inside Potato. Every picture is drawn all the time", &mut e.config.own_windows);
+            });
+        }
         if self.rdp_tab == 1 {
+            self.servers_cards(ui, e, &r.accounts);
+        }
+        if self.rdp_tab == 2 {
             let service = if r.service.is_empty() { "Missing".to_string() } else { r.service.clone() };
             let multiple = match r.patch { Patch::Patched => "On", Patch::Unknown => "Checking", _ => "Off" };
             facts(ui, &[("Multiple RDPs", multiple.to_string()), ("RDP Service", service), ("Listening", if r.listening { format!("Port {}", r.port) } else { "No".into() }), ("Windows", r.windows.replace(", ", " "))]);
@@ -232,7 +212,7 @@ impl App {
             });
         });
         }
-        if self.rdp_tab == 2 {
+        if self.rdp_tab == 3 {
         card(ui, "", "", |ui| {
             ui.add_enabled_ui(busy.is_none(), |ui| {
                 let mut tcp = r.tcp_only;
@@ -291,7 +271,8 @@ impl App {
         }
         if let Some((name, w)) = wide {
             e.config.set_rdp_size(&name, w);
-            let _ = crate::rdp::desktop_shortcut(&name, w);   // writes the .rdp file too: the shortcut opens at the new size   // a desktop shortcut opens the file: keep it in step
+            let _ = crate::rdp::write_file(&name, w);
+            let _ = crate::rdp::desktop_shortcut(&name, w);   // opens at the new size
         }
         if let Some(name) = tidy {
             e.note = match crate::rdp::request_tidy(&name) {
@@ -301,8 +282,7 @@ impl App {
         }
         if let Some(name) = shortcut {
             e.note = match crate::rdp::desktop_shortcut(&name, e.config.rdp_size(&name)) {
-                Ok(true) => format!("Put {name} On Your Desktop (RDP Plus)"),
-                Ok(false) => format!("Put {name} On Your Desktop (No rdp.exe In Downloads, So It Uses Windows' Remote Desktop)"),
+                Ok(()) => format!("Put {name} On Your Desktop"),
                 Err(m) => m,
             };
         }
@@ -320,14 +300,16 @@ impl App {
             if armed.as_deref() == Some(name.as_str()) {
                 self.confirm_remove = None;
                 e.config.rdp_startup.retain(|n| *n != name);
+                e.config.server_of.remove(&name);
+                self.stage.close(&name);
                 e.config.set_rdp_size(&name, (1366, 768));
                 engine::refresh_rdp(e.rdp.clone(), Some("remove"), move || crate::rdp::remove_account(&name));
             } else {
                 self.confirm_remove = Some((name, Instant::now()));
             }
         }
-        if let Some(h) = show {
-            crate::preview::focus(h);
+        if let Some((h, inside, name)) = show {
+            if inside { self.play(name) } else { crate::preview::focus(h) }
         }
         if open_all {
             let closed = r.accounts.iter().filter(|a| !self.wins.iter().any(|w| w.kind == Kind::Rdp((*a).clone()))).cloned().collect();

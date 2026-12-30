@@ -121,6 +121,11 @@ impl Avatars {
         }
     }
 
+    /// Look this Windows user up again: someone just signed in to Roblox there.
+    pub fn forget(&mut self, name: &str) {
+        self.asked.remove(&name.to_lowercase());
+    }
+
     /// Look up games: their name and icon, under `game_key(id)`.
     pub fn load_games(&mut self, ctx: &egui::Context, ids: impl IntoIterator<Item = u64>) {
         for id in ids {
@@ -141,7 +146,7 @@ impl Avatars {
         }
     }
 
-    /// Look up Roblox accounts by user id (clients under one Windows user from Roblox Account Manager). Their
+    /// Look up Roblox accounts by user id (several clients can run under one Windows user). Their
     /// key for `username`/`texture` is `user_key(id)`.
     pub fn load_ids(&mut self, ctx: &egui::Context, ids: impl IntoIterator<Item = u64>) {
         for id in ids {
