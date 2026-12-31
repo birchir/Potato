@@ -12,10 +12,10 @@ impl App {
         let p = power.unwrap_or_default();
         // (on, title, note, what its switch does)
         let items = [
-            (e.config.trim_minutes > 0, Icon::Broom, "Free Roblox RAM Every 5 Minutes", "Keeps every Roblox's RAM low while you play", Fix::Trim),
-            (p.high_performance, Icon::Bolt, "High Performance Power Plan", "Windows stops slowing your CPU down to save power. Off goes back to Balanced", Fix::Power(Item::HighPerformance)),
-            (p.smooth_rdp, Icon::Desktop, "Smoother RDPs", "Fixes laggy, low FPS RDPs: medium picture quality and a steadier connection. Open RDPs need to reconnect", Fix::Power(Item::SmoothRdp)),
-            (e.config.light_rdps, Icon::Apps, "Lighter RDPs", "Turns off OneDrive and background apps in your alts and frees about 190 MB of RAM per alt. Never changes your own login", Fix::Light),
+            (e.config.trim_minutes > 0, Icon::Broom, "Free Roblox RAM Every 5 Minutes", "Frees RAM: Keeps every Roblox's RAM low while you play.\nWith Free PC RAM When It's This Full: this one keeps Roblox low, that one steps in when the whole PC fills up", Fix::Trim),
+            (p.high_performance, Icon::Bolt, "High Performance Power Plan", "Raises Performance: Windows stops slowing your CPU down to save power. Off goes back to Balanced.\nWith Turn Off CPU Boost: they work against each other, so only use one", Fix::Power(Item::HighPerformance)),
+            (p.smooth_rdp, Icon::Desktop, "Smoother RDPs", "Reconnect Alts: Fixes laggy, low FPS RDPs: medium picture quality and a steadier connection.\nWith Picture Quality: both change the same thing, and the last one you change wins", Fix::Power(Item::SmoothRdp)),
+            (e.config.light_rdps, Icon::Apps, "Lighter RDPs", "Frees RAM: Turns off OneDrive and background apps in your alts, about 190 MB for each alt. Never changes your own login", Fix::Light),
             (p.fast_startup_off, Icon::Power, "Turn Off Fast Startup", "Shutting down really shuts down, so your PC starts fresh every time", Fix::Power(Item::FastStartupOff)),
         ];
         let done = items.iter().filter(|i| i.0).count();
@@ -59,7 +59,7 @@ impl App {
                 let mut off = p.boost_off;
                 self.cpu_part(ui, e, |ui| {
                     ui.add_enabled_ui(power.is_some() && busy.is_none(), |ui| {
-                        if switch_row(ui, Icon::Cool, "Turn Off CPU Boost", "Lowers Performance: Your PC can run less, but stays cooler. Only turn it on if your PC overheats", &mut off) {
+                        if switch_row(ui, Icon::Cool, "Turn Off CPU Boost", "Lowers Performance: Your PC can run less, but stays cooler. Only turn it on if your PC overheats.\nWith High Performance Power Plan: they work against each other, so only use one", &mut off) {
                             run.push((&Fix::Power(Item::BoostOff), off));
                         }
                     });
@@ -102,8 +102,8 @@ impl App {
         let shutdown_text = &mut self.shutdown_text;
         card(ui, "RAM", "", |ui| {
             let list = [0, 1, 2, 5, 10, 15, 30].map(|n| (n, off_or(n, &|n| format!("Every {n} Min"))));
-            row(ui, Icon::Broom, "Free Roblox RAM", &trim_note, |ui, id| { dropdown(ui, "trim", id, &mut c.trim_minutes, &list); });
-            row(ui, Icon::Ram, "Free PC RAM When It's This Full", "Frees RAM every program isn't using. Empty for never", |ui, id| {
+            row(ui, Icon::Broom, "Free Roblox RAM", &format!("Frees RAM: {trim_note}"), |ui, id| { dropdown(ui, "trim", id, &mut c.trim_minutes, &list); });
+            row(ui, Icon::Ram, "Free PC RAM When It's This Full", "Frees RAM: Frees what every program isn't using. Empty for never", |ui, id| {
                 ui.label(RichText::new("%").color(FAINT));
                 let mut text = if c.clean_above == 0 { String::new() } else { c.clean_above.to_string() };
                 if ui.add(egui::TextEdit::singleline(&mut text).desired_width(72.0).hint_text("Never").align(egui::Align2::CENTER_CENTER)).labelled_by(id).changed() {
@@ -114,7 +114,7 @@ impl App {
         });
         card(ui, "Restarts", "", |ui| {
             let list = [0, 1, 2, 4, 6, 12, 24].map(|n| (n, off_or(n, &|n| format!("Every {n} {}", if n == 1 { "Hour" } else { "Hours" }))));
-            row(ui, Icon::Restart, "Restart Roblox", "Closes every Roblox and opens each one in the same server", |ui, id| { dropdown(ui, "restart", id, &mut c.restart_hours, &list); });
+            row(ui, Icon::Restart, "Restart Roblox", "Frees RAM: Closes every Roblox and opens each one in the same server", |ui, id| { dropdown(ui, "restart", id, &mut c.restart_hours, &list); });
             row(ui, Icon::Power, "Shut Down The PC At", "Every day at this time, like 6:30 or 6pm. Empty for never", |ui, id| {
                 let text = shutdown_text.get_or_insert_with(|| c.shutdown_at.clone());
                 let r = ui.add(egui::TextEdit::singleline(text).desired_width(84.0).hint_text("Never").align(egui::Align2::CENTER_CENTER)).labelled_by(id);
@@ -145,11 +145,11 @@ impl App {
         let c = &mut e.config;
         card(ui, "CPU", &threads, |ui| {
             let list: Vec<(u32, String)> = [0, 1, 2, 3, 4, 6, 8].into_iter().filter(|n| *n <= cores).map(|n| (n, off_or(n, &|n| format!("{n} Each")))).collect();
-            row(ui, Icon::Chip, "Cores For Each Roblox", "Counted in threads: on most PCs 2 are one real core. Each Roblox gets its own. Good with lots of Robloxes open, bad with one", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
+            row(ui, Icon::Chip, "Cores For Each Roblox", "Counted in threads: on most PCs 2 are one real core. Each Roblox gets its own. Good with lots of Robloxes open, bad with one.\nWith Cores For RDPs And Macros: Roblox only gets what that one leaves over", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
             let list: Vec<(u32, String)> = [0, 2, 3].into_iter().filter(|n| *n < cores).map(|n| (n, off_or(n, &|n| format!("Last {n} Cores")))).collect();
-            row(ui, Icon::Desktop, "Cores For RDPs And Macros", "Roblox can't use these cores. They're kept for RDPs and AutoHotkey",
+            row(ui, Icon::Desktop, "Cores For RDPs And Macros", "Roblox can't use these cores. They're kept for RDPs and AutoHotkey, so macros don't lag when Roblox is busy",
                 |ui, id| { dropdown(ui, "helper-cores", id, &mut c.helper_cores, &list); });
-            row(ui, Icon::Window, "Max CPU For Each RDP", "Stops one RDP from hogging the CPU. Too low and alts freeze or disconnect. Empty for no limit", |ui, id| {
+            row(ui, Icon::Window, "Max CPU For Each RDP", "Frees CPU: Stops one RDP from hogging the CPU. Too low and alts freeze or disconnect. Empty for no limit.\nWith 60 FPS In RDPs: each RDP needs more CPU, so set this higher or leave it empty", |ui, id| {
                 number_box(ui, id, &mut c.rdp_cpu_limit, 100, "%", "None");
             });
             boost(ui);
@@ -169,11 +169,11 @@ impl App {
         card(ui, "Graphics And Macros", "", |ui| {
             ui.add_enabled_ui(busy.is_none(), |ui| {
                 let mut gpu = r.gpu;
-                if switch_row(ui, Icon::Gauge, "Use The Graphics Card In RDPs", "Lets Roblox in your alts draw on your graphics card. Try it with one alt first, and turn it off if alts crash or show glitches. Restart the PC to use it", &mut gpu) {
+                if switch_row(ui, Icon::Gauge, "Use The Graphics Card In RDPs", "Restart The PC: Lets Roblox in your alts draw on your graphics card. Try it with one alt first, and turn it off if alts crash or show glitches", &mut gpu) {
                     change = Some((crate::rdp::Setting::Gpu, gpu.then_some(1)));
                 }
                 let mut keep = r.keep_minimized;
-                if switch_row(ui, Icon::Window, "Keep Minimized RDPs Running", "Only for RDPs opened outside Potato: macros keep working while minimized, even though the taskbar preview looks frozen. Open them again to use it", &mut keep) {
+                if switch_row(ui, Icon::Window, "Keep Minimized RDPs Running", "Lowers Performance: Reconnect Alts: Minimized RDPs keep drawing so macros keep working, even though the taskbar preview looks frozen.\nWith Move Into Potato: you don't need this, alts inside Potato always keep running and use less CPU", &mut keep) {
                     change = Some((crate::rdp::Setting::KeepMinimized, keep.then_some(2)));
                 }
             });
@@ -185,7 +185,7 @@ impl App {
                     change = Some((crate::rdp::Setting::TcpOnly, tcp.then_some(1)));
                 }
                 let mut old = r.old_driver;
-                if switch_row(ui, Icon::Wrench, "Use The Older RDP Display Driver", "Can fix RDPs that crash or freeze with 3 or more open. Leave it off if yours are fine. Restart the PC to use it", &mut old) {
+                if switch_row(ui, Icon::Wrench, "Use The Older RDP Display Driver", "Restart The PC: Can fix RDPs that crash or freeze with 3 or more open. Leave it off if yours are fine", &mut old) {
                     change = Some((crate::rdp::Setting::OldDriver, old.then_some(0)));
                 }
             });
@@ -193,10 +193,10 @@ impl App {
         card(ui, "Picture", "", |ui| {
             ui.add_enabled_ui(busy.is_none(), |ui| {
                 let mut fps = r.fps60;
-                if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Lowers Performance: Every RDP uses more CPU. Windows caps them at 30 FPS, and 60 looks smoother. Restart the PC to use it", &mut fps) {
+                if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Lowers Performance: Restart The PC: Every RDP uses more CPU. Windows caps them at 30 FPS, and 60 looks smoother.\nWith FPS Cap: an alt capped at 30 or less looks the same either way, so leave this off", &mut fps) {
                     change = Some((crate::rdp::Setting::Fps60, fps.then_some(15)));
                 }
-                row(ui, Icon::Picture, "Picture Quality", "How sharp your RDPs look. Barely changes CPU use", |ui, id| {
+                row(ui, Icon::Picture, "Picture Quality", "How sharp your RDPs look. Barely changes CPU use.\nWith Smoother RDPs: both change the same thing, and the last one you change wins", |ui, id| {
                     let mut q = r.quality;
                     let options = [(None, "Windows Default".to_string()), (Some(4), "Low".into()), (Some(3), "Medium".into()), (Some(2), "High".into()), (Some(1), "Lossless".into())];
                     if dropdown(ui, "rdp-quality", id, &mut q, &options) {

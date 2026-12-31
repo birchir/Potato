@@ -186,12 +186,22 @@ pub fn powershell(_: &str, _: &[(&str, &str)]) -> Result<String, String> {
     Ok("WINDOWS=22H2, build 19045.6466\nSERVICE=Running\nPORT=3389\nLISTENING=True\nTCPONLY=True\nFPS60=False\nGPU=False\nOLDDRIVER=False\nKEEPMIN=False\nHIDEALTS=False\nQUALITY=4\nCOMPRESSION=\nSERVICEDLL=%SystemRoot%\\System32\\termsrv.dll\nAlt1\nAlt2".into())
 }
 
+/// Set by a test: no alt has a saved password.
+pub static NO_LOGIN: AtomicBool = AtomicBool::new(false);
+
 pub fn read_rdp_login(_: &str) -> Option<(String, String)> {
-    Some(("Alt1".into(), "demo".into()))
+    (!NO_LOGIN.load(Ordering::Relaxed)).then(|| ("Alt1".into(), "demo".into()))
+}
+
+pub fn login_problem(_: &str, password: &str) -> Option<&'static str> {
+    (password == "wrong").then_some("That Password Is Wrong")
 }
 
 pub fn save_rdp_login(_: &str, _: &str, _: &str) -> bool {
+    NO_LOGIN.store(false, Ordering::Relaxed);
     true
 }
 
 pub fn trust_rdp_file(_: &str) {}
+
+pub fn refresh_icon(_: &std::path::Path) {}

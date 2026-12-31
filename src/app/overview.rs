@@ -81,11 +81,12 @@ impl App {
         // counts to the new value instead of jumping (follow through)
         let shown = ui.ctx().animate_value_with_time(egui::Id::unique("ram-used"), used as f32, dur(0.6)) as u64;
         let each = if e.clients.is_empty() { "Nothing open".into() } else { format!("{} each", gb(ram / e.clients.len() as u64)) };
+        let [ram_art, cpu_art, case_art, brush_art] = self.parts.each_ref().map(Option::as_ref);
         stats(ui, &[
-            Stat { name: "Roblox RAM", value: gb(ram), note: each, good: false, art: self.ram_art.as_ref() },
-            Stat { name: "Roblox CPU", value: format!("{:.0}%", roblox_cpu(e)), note: "Of the whole PC".into(), good: false, art: None },
-            Stat { name: "PC RAM In Use", value: gb(shown), note: format!("Of {}", gb(total)), good: false, art: None },
-            Stat { name: "Freed By Potato", value: gb(e.freed), note: if e.freed > 0 { "Since it opened".into() } else { "Nothing yet".into() }, good: e.freed > 0, art: None },
+            Stat { name: "Roblox RAM", value: gb(ram), note: each, good: false, art: ram_art },
+            Stat { name: "Roblox CPU", value: format!("{:.0}%", roblox_cpu(e)), note: "Of the whole PC".into(), good: false, art: cpu_art },
+            Stat { name: "PC RAM In Use", value: gb(shown), note: format!("Of {}", gb(total)), good: false, art: case_art },
+            Stat { name: "Freed By Potato", value: gb(e.freed), note: if e.freed > 0 { "Since it opened".into() } else { "Nothing yet".into() }, good: e.freed > 0, art: brush_art },
         ]);
     }
 
@@ -112,9 +113,9 @@ impl App {
         let (tiles, closed): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().partition(|t| t.win.is_some());
         let mut act: Option<(&'static str, String)> = None;
         let (mut open, mut set_up, mut move_in, mut show) = (None, false, false, None);
-        let outside: Vec<(String, u32)> = if e.config.own_windows { Vec::new() } else {
+        let outside: Vec<(String, crate::preview::Win)> = if e.config.own_windows { Vec::new() } else {
             self.wins.iter().filter(|w| w.outside).filter_map(|w| match &w.kind {
-                Kind::Rdp(n) if accounts.contains(n) => Some((n.clone(), w.pid)),
+                Kind::Rdp(n) if accounts.contains(n) => Some((n.clone(), w.clone())),
                 _ => None,
             }).collect()
         };
@@ -155,8 +156,10 @@ impl App {
             if !outside.is_empty() {
                 ui.horizontal(|ui| {
                     let what = if let [(n, _)] = &outside[..] { n.clone() } else { format!("{} Alts", outside.len()) };
-                    move_in = primary(ui, &format!("Move {what} Into Potato")).clicked();
-                    ui.label(crate::widgets::small("Takes their windows off the taskbar. They stay signed in with everything running"));
+                    let moving = self.moving.len() + self.moved.is_some() as usize;
+                    ui.spacing_mut().item_spacing.x = 10.0;
+                    ui.add_enabled_ui(moving == 0, |ui| move_in = button(ui, None, &if moving > 0 { format!("Moving, {moving} Left") } else { format!("Move {what} Into Potato") }, moving > 0, true).clicked());
+                    ui.label(crate::widgets::small("Makes your whole PC faster: alts used less than half the CPU in our tests. Each one reconnects for about a second"));
                 });
                 ui.add_space(8.0);
             }
@@ -196,7 +199,7 @@ impl App {
         });
         e.config.hide_previews = hide;
         if move_in {
-            self.move_in(e, outside);
+            self.move_in(outside);
         }
         if let Some((win, name)) = show {
             self.show_window(&win, name);
@@ -265,11 +268,12 @@ impl App {
                 return;
             }
             // a table, like Task Manager: the columns named once at the top, the numbers lined up under them
-            let (ram_x, cpu_x) = (ui.available_width() - 64.0, ui.available_width());
+            let (fps_x, ram_x, cpu_x) = (ui.available_width() - 128.0, ui.available_width() - 56.0, ui.available_width());
             let (head, _) = ui.allocate_exact_size(vec2(ui.available_width(), 18.0), Sense::hover());
             let small = mono(11.0);
             ui.painter().text(head.left_center(), egui::Align2::LEFT_CENTER, "Account", small.clone(), FAINT);
             ui.painter().text(egui::pos2(head.left() + ram_x, head.center().y), egui::Align2::RIGHT_CENTER, "RAM", small.clone(), FAINT);
+            ui.painter().text(egui::pos2(head.left() + fps_x, head.center().y), egui::Align2::RIGHT_CENTER, "FPS", small.clone(), FAINT);
             ui.painter().text(egui::pos2(head.left() + cpu_x, head.center().y), egui::Align2::RIGHT_CENTER, "CPU", small, FAINT);
             for c in clients.into_iter().take(most) {
                 let (name, key) = self.client_name(e, c);
@@ -281,17 +285,19 @@ impl App {
                 let p = ui.painter();
                 p.hline(rect.x_range(), rect.top() - 3.0, Stroke::new(1.0, LINE));
                 p.rect_filled(rect.expand2(vec2(6.0, -1.0)), 4.0, CARD_HI.gamma_multiply(hover));
-                paint_avatar(p, pic.as_ref(), &name, egui::pos2(rect.left() + 14.0, rect.center().y), 28.0, false, CANVAS);
-                let words = ram_x - 110.0;
+                paint_avatar(p, pic.as_ref(), egui::pos2(rect.left() + 14.0, rect.center().y), 28.0, false, CANVAS);
+                let words = fps_x - 74.0;
                 let game = if doing == "Playing" { "Open".to_string() } else { doing };
                 let on = if name == c.user { String::new() } else { format!(", on {}", c.user) };
                 line_at(p, egui::pos2(rect.left() + 38.0, rect.center().y - 8.0), &name, semi_font(13.5), TEXT, words);
                 line_at(p, egui::pos2(rect.left() + 38.0, rect.center().y + 9.0), &format!("{game}{on}"), egui::FontId::proportional(12.0), FAINT, words);
                 let cpu = e.cpu_pct.get(&c.pid).copied().unwrap_or(0.0).max(0.0);
+                let fps = e.fps.get(&c.pid).map_or("-".into(), |f| format!("{f:.0}"));
+                p.text(egui::pos2(rect.left() + fps_x, rect.center().y), egui::Align2::RIGHT_CENTER, fps, mono(12.0), TEXT);
                 p.text(egui::pos2(rect.left() + ram_x, rect.center().y), egui::Align2::RIGHT_CENTER, gb(c.ram), mono(12.0), DIM);
                 p.text(egui::pos2(rect.left() + cpu_x, rect.center().y), egui::Align2::RIGHT_CENTER, format!("{cpu:.0}%"), mono(12.0), DIM);
                 if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
-                    self.page = Page::Account(e.roblox_ids.get(&c.pid).map_or_else(|| c.sid.clone(), |id| crate::config::roblox_key(*id)));
+                    self.page = Page::Account(c.sid.clone());
                 }
             }
         });
@@ -332,7 +338,7 @@ impl App {
             Some(win) if !win.minimized => {
                 let ppp = ui.ctx().pixels_per_point();
                 let px = |r: egui::Rect| [(r.left() * ppp) as i32, (r.top() * ppp) as i32, (r.right() * ppp) as i32, (r.bottom() * ppp) as i32];
-                if !self.thumbs.show(win.hwnd, px(pic), px(ui.clip_rect())) {
+                if !self.asking.is_empty() || !self.thumbs.show(win.hwnd, px(pic), px(ui.clip_rect())) {
                     crate::preview::stand_in(ui, &t.name, pic);
                 }
                 if win.link.is_some() && ui.is_rect_visible(pic) {
@@ -347,7 +353,7 @@ impl App {
             ui.painter().text(pic.center(), egui::Align2::CENTER_CENTER, word, egui::FontId::proportional(13.0), if stuck { BAD_TEXT } else { FAINT });
         }
         let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
-        ui.painter().rect_stroke(pic, 8.0, Stroke::new(1.0, EDGE.lerp_to_gamma(TEXT, hover)), egui::StrokeKind::Inside);
+        ui.painter().rect_stroke(pic, 8.0, Stroke::new(1.0, TEXT.gamma_multiply(hover)), egui::StrokeKind::Inside);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(win) = &t.win {
             self.show_window(win, t.name.clone());
         }
@@ -362,7 +368,11 @@ impl App {
                     });
                 }
                 ui.label(RichText::new(gb(ram)).font(mono(12.0)).color(DIM));
-                if w > 250.0 {
+                let fps: f32 = pids.iter().filter_map(|p| e.fps.get(p)).sum();
+                if fps > 0.0 {
+                    ui.label(RichText::new(format!("{fps:.0} FPS")).font(mono(12.0)).color(TEXT)).on_hover_text("Frames Roblox really shows each second");
+                }
+                if w > 300.0 {
                     ui.label(RichText::new(format!("{cpu:.0}%")).font(mono(12.0)).color(DIM));
                 }
             }

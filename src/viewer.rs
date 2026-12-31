@@ -7,6 +7,7 @@ use std::cell::Cell;
 use std::net::{IpAddr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime};
 
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
@@ -77,6 +78,34 @@ thread_local! {
     static HOST: Cell<HWND> = const { Cell::new(HWND(std::ptr::null_mut())) };
     /// its own window was minimized: only moved out of sight, since a really minimized alt stops drawing for macros
     static TUCKED: Cell<bool> = const { Cell::new(false) };
+    /// opened by a desktop shortcut or moved out: its own window, even while Potato is open, until it's moved in
+    static OWN: Cell<bool> = const { Cell::new(false) };
+    /// connected: closing it now would stop what runs in it
+    static UP: Cell<bool> = const { Cell::new(false) };
+}
+
+/// The answer to `ask_to_close`.
+const CLOSE_NOW: u32 = WM_APP + 1;
+
+/// With Potato closed, its taskbar button holds only the alts, so "Close all windows" there means every one of them.
+/// Asked on a thread of its own: the alt goes on being looked after while nobody answers.
+fn ask_to_close(h: HWND) {
+    static ASKING: AtomicBool = AtomicBool::new(false);
+    if ASKING.swap(true, Ordering::Relaxed) {
+        return;
+    }
+    let h = h.0 as isize;
+    std::thread::spawn(move || unsafe {
+        let h = HWND(h as *mut _);
+        let mut title = [0u16; 128];
+        let n = GetWindowTextW(h, &mut title) as usize;
+        let name = String::from_utf16_lossy(&title[..n]);
+        let text: Vec<u16> = format!("Disconnect {}?\n\nIts macro stops and its Roblox can crash. To only get it out of the way, choose No and minimize it.\0", name.trim_end_matches(" - Remote Desktop")).encode_utf16().collect();
+        if MessageBoxW(None, PCWSTR(text.as_ptr()), w!("Potato"), MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) == IDYES {
+            let _ = PostMessageW(Some(h), CLOSE_NOW, WPARAM(0), LPARAM(0));
+        }
+        ASKING.store(false, Ordering::Relaxed);
+    });
 }
 
 unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -86,6 +115,10 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
                 let d = &*(lp.0 as *const COPYDATASTRUCT);
                 if d.dwData == WANT && d.cbData as usize == size_of::<[i64; 6]>()
                     && let Some(want) = Want::unpack(std::ptr::read_unaligned(d.lpData as *const [i64; 6])) {
+                    if matches!(want, Want::Join | Want::Out) {
+                        OWN.set(want == Want::Out);
+                        TUCKED.set(false);
+                    }
                     let new = TOLD.get().is_none_or(|(w, _)| w != want);
                     TOLD.set(Some((want, Instant::now())));
                     if new {
@@ -106,6 +139,14 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
             }
             WM_ACTIVATE if wp.0 & 0xFFFF != 0 => TUCKED.set(false),
             WM_CLOSE => {
+                if UP.get() {
+                    ask_to_close(h);
+                } else {
+                    let _ = DestroyWindow(h);
+                }
+                return LRESULT(0);
+            }
+            CLOSE_NOW => {
                 let _ = DestroyWindow(h);
                 return LRESULT(0);
             }
@@ -139,8 +180,6 @@ struct View {
     relay: Option<Arc<Relay>>,
     link: Link,
     place: Option<Place>,
-    /// opened by a desktop shortcut: always its own window, even while Potato is open
-    own: bool,
     at: Px,
     watch: Watch,
     asked: String,
@@ -168,6 +207,7 @@ fn helper_dir() -> PathBuf {
 impl View {
     fn say(&mut self, link: Link) {
         self.link = link;
+        UP.set(link == Link::On);
         self.flag();
     }
 
@@ -235,10 +275,11 @@ impl View {
                     let _ = DestroyWindow(self.win);
                     return;
                 }
-                _ if TUCKED.get() && (self.own || !matches!(told, Some((Want::Hidden | Want::Preview | Want::Play { .. }, _)))) => (Place::Tucked, self.away()),
-                Some(_) if self.own => (Place::Alone, [0; 4]),
+                _ if TUCKED.get() && (OWN.get() || !matches!(told, Some((Want::Hidden | Want::Preview | Want::Play { .. }, _)))) => (Place::Tucked, self.away()),
+                Some(_) if OWN.get() => (Place::Alone, [0; 4]),
                 Some((Want::Own, _)) => (Place::Alone, [0; 4]),
                 Some((Want::Play { owner, at }, _)) if !IsIconic(HWND(owner as *mut _)).as_bool() => {
+                    let at = crate::preview_shared::no_bigger(at, self.size);
                     let mut p = POINT { x: at[0], y: at[1] };
                     let _ = ClientToScreen(HWND(owner as *mut _), &mut p);
                     (Place::Inside, [p.x, p.y, at[2] - at[0], at[3] - at[1]])
@@ -294,7 +335,7 @@ impl View {
     /// As big as fits the screen: a part that hangs off it isn't drawn.
     fn away(&self) -> Px {
         let (sw, sh) = unsafe { (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN)) };
-        crate::preview_shared::fit([0, 0, sw, sh], [0, 0, sw, sh], self.size).map_or([0, 0, sw, sh], |(d, _)| [0, 0, d[2] - d[0], d[3] - d[1]])
+        crate::preview_shared::fit([0, 0, sw, sh], [0, 0, sw, sh], self.size).map_or([0, 0, sw, sh], |(d, _)| [0, 0, (d[2] - d[0]).min(self.size.0), (d[3] - d[1]).min(self.size.1)])
     }
 
     /// Connected, lost, stuck: what to do about it. Once a second.
@@ -392,9 +433,17 @@ impl View {
 }
 
 pub fn run(name: &str, size: (i32, i32), own: bool) -> Result<()> {
-    if !crate::rdp::valid_name(name) || !own && crate::preview::viewers().iter().any(|(_, n)| n.eq_ignore_ascii_case(name)) {
-        return Ok(());   // open already
+    if !crate::rdp::valid_name(name) {
+        return Ok(());
     }
+    // open already: a second one would take the alt from the first, and Roblox can crash when its alt is disconnected
+    if let Some((open, _)) = crate::preview::viewers().into_iter().find(|(_, n)| n.eq_ignore_ascii_case(name)) {
+        if own && !crate::preview::focus_own(open) {
+            crate::system::notify(&format!("{name} is already open in Potato."));
+        }
+        return Ok(());
+    }
+    OWN.set(own);
     unsafe {
         OleInitialize(None)?;
         // atl.dll (part of Windows) puts the control in a window, so none of that has to be written here
@@ -419,7 +468,7 @@ pub fn run(name: &str, size: (i32, i32), own: bool) -> Result<()> {
         TOLD.set(Some((Want::Hidden, Instant::now())));   // until Potato says otherwise
         let mut v = View {
             name: name.into(), size, win, control: Control(control.cast()?), relay: None, link: Link::Connecting, place: None, at: [0; 4], watch: Watch::default(),
-            own, asked: String::new(), tries: 0, was_on: false, retry_at: None, signing_out: None, looked: Instant::now(),
+            asked: String::new(), tries: 0, was_on: false, retry_at: None, signing_out: None, looked: Instant::now(),
         };
         v.arrange();
         v.say(Link::Connecting);

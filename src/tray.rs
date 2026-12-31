@@ -43,6 +43,7 @@ fn delete_icon(owner: isize) {
 
 /// Quit Potato with its tray icon taken away first. Settings are saved the moment they change.
 pub fn quit() -> ! {
+    crate::fps::stop();
     delete_icon(ICON_OWNER.load(Ordering::Relaxed));
     std::process::exit(0)
 }
@@ -109,8 +110,12 @@ pub fn name_taskbar(hwnd: isize) {
     use windows::core::{GUID, HSTRING};
 
     let Ok(exe) = std::env::current_exe() else { return };
-    // System.AppUserModel.RelaunchCommand (2), .RelaunchDisplayNameResource (4), .ID (5); Windows wants the ID last
-    let props = [(2, format!("\"{}\"", exe.display())), (4, "Potato".to_string()), (5, "birchir.Potato".to_string())];
+    // that menu goes on showing an older Potato.exe's icon after an update, whatever Windows is told, so it gets a file of
+    // its own: a new logo needs a new file name
+    let icon = crate::engine::config_path().with_file_name("logo-grey.ico");
+    let _ = std::fs::write(&icon, include_bytes!("../assets/icon.ico"));
+    // System.AppUserModel.RelaunchCommand (2), .RelaunchIconResource (3), .RelaunchDisplayNameResource (4), .ID (5); Windows wants the ID last
+    let props = [(2, format!("\"{}\"", exe.display())), (3, format!("{},0", icon.display())), (4, "Potato".to_string()), (5, "birchir.Potato".to_string())];
     unsafe {
         let Ok(store) = SHGetPropertyStoreForWindow::<IPropertyStore>(HWND(hwnd as *mut _)) else { return };
         for (pid, val) in props {

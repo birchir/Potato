@@ -223,7 +223,7 @@ pub fn side_account(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, 
     let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
     let p = ui.painter();
     p.rect_filled(r, 9.0, if picked { PICKED } else { CARD.gamma_multiply(hover) });
-    paint_avatar(p, pic, name, egui::pos2(r.left() + 21.0, r.center().y), 20.0, false, CHROME);
+    paint_avatar(p, pic, egui::pos2(r.left() + 21.0, r.center().y), 20.0, false, CHROME);
     line_at(p, r.left_center() + vec2(42.0, 0.0), name, egui::FontId::proportional(13.5), if live || picked { TEXT } else { DIM }, r.width() - 118.0);
     p.text(r.right_center() - vec2(12.0, 0.0), egui::Align2::RIGHT_CENTER, value, mono(11.5), if live { DIM } else { FAINT });
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -329,7 +329,7 @@ fn boxes(ui: &mut Ui, items: &[Stat], size: f32) {
                 boxed(p, r);
                 if let Some(t) = s.art && w > 200.0 {
                     let size = t.size_vec2() * (tall - 22.0) / t.size_vec2().y;
-                    let at = egui::Rect::from_min_size(egui::pos2(r.right() - size.x * 0.74, r.top() + 13.0), size);
+                    let at = egui::Rect::from_min_size(egui::pos2(r.right() - size.x * 0.74, r.bottom() - size.y), size);
                     p.with_clip_rect(r.shrink(1.0).intersect(ui.clip_rect())).image(t.id(), at, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), Color32::WHITE);
                 }
                 let (x, most) = (r.left() + 18.0, w - 28.0);
@@ -523,36 +523,63 @@ pub fn lead_icon(ui: &mut Ui, kind: Icon, size: f32) {
     icon(ui.painter(), kind, r.center(), size, if ui.is_enabled() { FAINT } else { OFF });
 }
 
-/// Starts the note of a setting that leaves the PC able to run less, or makes it or Potato use more CPU or RAM: it shows
-/// as a red tag beside the setting's name. Not for a limit on Roblox: that frees the PC up.
-pub const LOWERS: &str = "Lowers Performance: ";
+/// What a setting does to the PC, shown as tags beside its name: a note starts with them ("Frees RAM: Restart The PC: ...").
+/// Lowers Performance is only for a setting that leaves the PC able to run less, or makes it or Potato use more CPU or
+/// RAM. A limit on Roblox never gets it: that frees the PC up.
+const TAGS: [(&str, Color32, Color32); 6] = [
+    ("Lowers Performance", BAD_TEXT, BAD),
+    ("Raises Performance", LIVE, LIVE),
+    ("Frees RAM", LIVE, LIVE),
+    ("Frees CPU", LIVE, LIVE),
+    ("Restart The PC", DIM, DIM),
+    ("Reconnect Alts", DIM, DIM),
+];
+
+/// A note's tags, what it says, and the line after it about the settings it works with (after a line break).
+fn read_note(note: &str) -> (Vec<(&'static str, Color32, Color32)>, &str, &str) {
+    let (mut tags, mut left) = (Vec::new(), note);
+    while let Some((tag, rest)) = TAGS.iter().find_map(|t| Some((*t, left.strip_prefix(t.0)?.strip_prefix(": ")?))) {
+        tags.push(tag);
+        left = rest;
+    }
+    let (says, with) = left.split_once('\n').unwrap_or((left, ""));
+    (tags, says, with)
+}
+
+fn tag(ui: &mut Ui, word: &str, ink: Color32, fill: Color32) {
+    let g = ui.painter().layout_no_wrap(word.into(), mono(11.0), ink);
+    let (r, tag) = ui.allocate_exact_size(g.size() + vec2(12.0, 2.0), Sense::hover());
+    tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, word));
+    ui.painter().rect_filled(r, 5.0, fill.gamma_multiply(0.16));
+    ui.painter().galley(r.min + vec2(6.0, 1.0), g, ink);
+}
 
 /// The left of a setting: its icon, then its label over its note. `room` is kept clear for the control, so the note
 /// wraps instead of running under it. Returns the label's id.
 fn words(ui: &mut Ui, kind: Icon, label: &str, note: &str, room: f32) -> egui::Id {
     lead_icon(ui, kind, 18.0);
     ui.add_space(8.0);
+    let (tags, says, with) = read_note(note);
     ui.vertical(|ui| {
         ui.set_max_width((ui.available_width() - room).max(120.0));
         ui.spacing_mut().item_spacing.y = 0.0;
-        let slows = note.strip_prefix(LOWERS);
         let title = |ui: &mut Ui| ui.label(RichText::new(label).size(13.5).family(FontFamily::Name("semi".into())).color(TEXT)).id;
-        let id = if slows.is_none() { title(ui) } else {
+        let id = if tags.is_empty() { title(ui) } else {
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 8.0;
                 let id = title(ui);
-                let word = LOWERS.trim_end_matches(": ");
-                let g = ui.painter().layout_no_wrap(word.into(), mono(11.0), BAD_TEXT);
-                let (r, tag) = ui.allocate_exact_size(g.size() + vec2(12.0, 2.0), Sense::hover());
-                tag.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, word));
-                ui.painter().rect_filled(r, 5.0, BAD.gamma_multiply(0.16));
-                ui.painter().galley(r.min + vec2(6.0, 1.0), g, BAD_TEXT);
+                for (word, ink, fill) in tags {
+                    tag(ui, word, ink, fill);
+                }
                 id
             }).inner
         };
-        let note = slows.unwrap_or(note);
-        if !note.is_empty() {
-            ui.label(small(note));
+        if !says.is_empty() {
+            ui.label(small(says));
+        }
+        if !with.is_empty() {
+            ui.add_space(2.0);
+            ui.label(small(with).color(DIM));
         }
         id
     }).inner
@@ -808,9 +835,9 @@ pub fn link(ui: &mut Ui, text: &str) -> egui::Response {
     r.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
-/// A round avatar: the Roblox headshot when there is one, else the name's first letter. A green dot at the
+/// A round avatar: the Roblox headshot, or a person while there is none. A green dot at the
 /// bottom right while Roblox is running; `ring` is the color behind it, so the dot cuts out cleanly.
-pub fn paint_avatar(p: &egui::Painter, pic: Option<&egui::TextureHandle>, name: &str, c: Pos2, size: f32, live: bool, ring: Color32) {
+pub fn paint_avatar(p: &egui::Painter, pic: Option<&egui::TextureHandle>, c: Pos2, size: f32, live: bool, ring: Color32) {
     let rect = egui::Rect::from_center_size(c, vec2(size, size));
     p.circle_filled(c, size / 2.0, CONTROL_HI);
     match pic {
@@ -818,10 +845,7 @@ pub fn paint_avatar(p: &egui::Painter, pic: Option<&egui::TextureHandle>, name: 
             let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
             p.add(egui::epaint::RectShape::filled(rect, size / 2.0, Color32::WHITE).with_texture(t.id(), uv));
         }
-        None => {
-            let letter: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            p.text(c, egui::Align2::CENTER_CENTER, letter, egui::FontId::new(size * 0.45, FontFamily::Name("semi".into())), DIM);
-        }
+        None => icon(p, Icon::Person, c, size * 0.5, DIM),
     }
     if live {
         let d = c + vec2(size * 0.36, size * 0.36);
@@ -830,9 +854,9 @@ pub fn paint_avatar(p: &egui::Painter, pic: Option<&egui::TextureHandle>, name: 
     }
 }
 
-pub fn avatar(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, size: f32, live: bool, ring: Color32) {
+pub fn avatar(ui: &mut Ui, pic: Option<&egui::TextureHandle>, size: f32, live: bool, ring: Color32) {
     let (rect, _) = ui.allocate_exact_size(vec2(size, size), Sense::hover());
-    paint_avatar(ui.painter(), pic, name, rect.center(), size, live, ring);
+    paint_avatar(ui.painter(), pic, rect.center(), size, live, ring);
 }
 
 pub fn style(ctx: &egui::Context) {
@@ -894,7 +918,14 @@ pub fn style(ctx: &egui::Context) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Pos2, curve};
+    use super::{Pos2, curve, read_note};
+
+    #[test]
+    fn notes_carry_tags_and_partners() {
+        let (tags, says, with) = read_note("Lowers Performance: Restart The PC: Smoother.\nWith FPS Cap: leave it off");
+        assert_eq!((tags.iter().map(|t| t.0).collect::<Vec<_>>(), says, with), (vec!["Lowers Performance", "Restart The PC"], "Smoother.", "With FPS Cap: leave it off"));
+        assert_eq!(read_note("Frees what isn't used").1, "Frees what isn't used");
+    }
 
     #[test]
     fn the_curve_meets_every_reading_and_never_passes_one() {

@@ -59,7 +59,7 @@ What each tool can do:
 
 **Potato used less CPU than Nexus in every test.** This is the CPU it takes to run one alt. 100% is one CPU core, and lower is better.
 
-| The Alt Is | Potato 1.12.1 | Nexus 0.1.0 Beta 2 | Potato Uses |
+| The Alt Is | Potato | Nexus 0.1.0 Beta 2 | Potato Uses |
 |---|---|---|---|
 | Hidden | **3%** | 18% | 84% Less |
 | Shown As A Small Preview | **4%** | 12% | 69% Less |
@@ -72,7 +72,7 @@ measured that yet.
 
 What each app uses itself, minimized with Bee Swarm Simulator open:
 
-| | Potato 1.13.1 | RoALT 1.9.0 |
+| | Potato | RoALT 1.9.0 |
 |---|---|---|
 | Memory | **75 MB** | 194 MB |
 | CPU, % Of One Core | About 1% | About 1% |
@@ -83,7 +83,7 @@ RoALT had no accounts added, so it wasn't looking after any game yet.
 
 **Potato freed the most RAM in both rounds.** One click with Bee Swarm Simulator open, on a PC with 8 GB. Each tool was tested twice.
 
-| | Potato 1.12.1 | Mem Reduct 3.5.2 | Process Lasso 19.2 |
+| | Potato | Mem Reduct 3.5.2 | Process Lasso 19.2 |
 |---|---|---|---|
 | More Free RAM A Minute Later | **1.8 and 1.5 GB** | 1.0 and 1.1 GB | 0.6 and -0.1 GB |
 
@@ -104,14 +104,14 @@ Measured on 2026-12-31 on a Windows 10 virtual machine. [How it was measured, an
 | **Free RAM** | Moves RAM Roblox isn't using out of the way, on a timer or a click, and does the same for every program when the PC gets full. |
 | **CPU control** | Priority, a hard CPU limit per client, its own CPU cores and Windows 11 Efficiency Mode. On Windows 11, Fewer Wake-Ups stops Roblox waking your CPU hundreds of times a second. RDPs and AutoHotkey can get their own cores, away from Roblox. |
 | **Restart into the same server** | Closes clients and reopens each one in the server it was in, public or private. On a click, every few hours, or when a client grows past a memory limit you set. |
-| **Clean up after outages** | One Client Only closes the older copy when a second Roblox opens on the same account. Rejoin After A Crash reopens a client that closed by itself. |
+| **Clean up after outages** | One Client Only closes the older copy when a second Roblox opens on the same account. Rejoin After A Crash reopens a Roblox that closed by itself, in the private server you picked for that Windows user or the one it was in. |
 | **Open maximized** | Every Roblox window fills the screen with its title bar kept, in every RDP login. |
 
 ### Alts
 
 | | |
 |---|---|
-| **Play alts inside Potato** | The Overview shows every alt live. Click one and it fills the window, ready to play, and one click switches to the next. An alt you can't see only sends a picture every 5 seconds, while everything in it keeps running at full speed. |
+| **Play alts inside Potato** | The Overview shows every alt live. Click one and it fills the window, ready to play, and one click switches to the next. An alt you can't see only sends a picture every 5 seconds, while everything in it keeps running at full speed. RDPs already open in Windows' own Remote Desktop move in with one click, and Potato asks for the alt's Windows password if it doesn't have it. |
 | **RDP alts** | Allow Multiple RDPs, so all your alts can be signed in at once. It uses [TermWrap](https://github.com/llccd/TermWrap) (MIT), downloaded from its GitHub release and checked against a fixed SHA-256, so Windows updates don't undo it. Potato makes new alt accounts, opens each one with no password box, and puts a shortcut for each on your desktop, at 1366x768, 1800x768 or 1920x1080. Alts' passwords never expire, so they can't get locked out. RDP Speed, under Performance, has TCP instead of UDP, 60 FPS, letting alts use your graphics card, an older display driver for RDPs that crash with 3 or more open, keeping minimized RDPs from outside Potato running, picture quality and compression. Alts can be hidden from the sign-in screen, and there are repairs for alts that won't connect. |
 | **Set Up** | Step by step from a new PC to alts signed in to Roblox: how many this PC can run, a restore point, the alts, and Roblox installed in each one. You sign in on Roblox's own screen. |
 | **Fix Frozen Alts** | Notices when an alt stops responding, connects it again, and restarts it if that doesn't help. An alt whose screen is just standing still is left alone. |

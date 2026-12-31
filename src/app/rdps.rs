@@ -48,16 +48,106 @@ impl App {
     }
 
     /// Bring alts open in Windows' own Remote Desktop into Potato. They stay signed in with everything running.
-    pub(super) fn move_in(&mut self, e: &mut Engine, alts: Vec<(String, u32)>) {
-        for (name, pid) in alts {
-            // without a saved password Potato couldn't open it again, so its window is left alone
-            if crate::system::read_rdp_login(&crate::rdp::address(&name)).is_none_or(|(_, pass)| pass.is_empty()) {
-                e.note = format!("Potato doesn't have {name}'s password. Type it under New Alt on the RDPs page first");
+    pub(super) fn move_in(&mut self, alts: Vec<(String, crate::preview::Win)>) {
+        for (name, win) in alts {
+            if win.ours {
+                self.stage.join(&name);
                 continue;
             }
-            if crate::system::close(pid) && let Err(m) = crate::rdp::open(&name, e.config.rdp_size(&name)) {
-                e.note = m;
+            // without the right password Potato couldn't open it again, so its window stays until you type it
+            match crate::system::read_rdp_login(&crate::rdp::address(&name)) {
+                Some((_, pass)) if !pass.is_empty() && crate::system::login_problem(&name, &pass).is_none() => self.moving.push((name, win.pid)),
+                _ => self.ask_password(&name, Then::MoveIn(win.pid)),
             }
+        }
+    }
+
+    /// One alt at a time, the next when the last is connected: all of them at once takes the whole CPU, and each is
+    /// without a screen for longer.
+    pub(super) fn keep_moving(&mut self, ctx: &egui::Context, e: &mut Engine) {
+        if let Some((name, at)) = &self.moved {
+            let on = self.wins.iter().any(|w| w.kind == Kind::Rdp(name.clone()) && w.link == Some(crate::stage::Link::On));
+            if !on && at.elapsed() < Duration::from_secs(30) {
+                ctx.request_repaint_after(Duration::from_millis(250));
+                return;
+            }
+            self.moved = None;
+        }
+        if self.moving.is_empty() {
+            return;
+        }
+        let (name, pid) = self.moving.remove(0);
+        if crate::system::close(pid) {
+            match crate::rdp::open(&name, e.config.rdp_size(&name)) {
+                Ok(()) => self.moved = Some((name, Instant::now())),
+                Err(m) => e.note = m,
+            }
+        }
+        ctx.request_repaint_after(Duration::from_millis(250));
+    }
+
+    /// Ask for an alt's password in a window over the page.
+    pub(super) fn ask_password(&mut self, name: &str, then: Then) {
+        if !self.asking.iter().any(|(n, _)| n == name) {
+            self.asking.push((name.to_string(), then));
+        }
+    }
+
+    /// The window that asks, for one alt at a time. Windows checks the password before anything changes.
+    pub(super) fn password_window(&mut self, ui: &mut Ui, e: &mut Engine) {
+        let Some((name, then)) = self.asking.first().cloned() else { return };
+        let (mut save, mut skip) = (false, false);
+        let back = egui::Color32::from_black_alpha(160);
+        let frame = egui::Frame::new().fill(CARD).stroke(Stroke::new(1.0, EDGE)).corner_radius(12.0).inner_margin(20.0);
+        let shown = egui::Modal::new(egui::Id::unique("alt-password")).backdrop_color(back).frame(frame).show(ui.ctx(), |ui| {
+            ui.set_width(380.0);
+            ui.label(semi(&format!("Password For {name}"), 17.0).color(TEXT));
+            ui.add_space(4.0);
+            ui.label(small("The password this alt signs in to Windows with, not its Roblox one. Windows keeps it saved, so you only type it once"));
+            ui.add_space(12.0);
+            let id = ui.label(RichText::new("Windows Password").size(13.0).color(FAINT)).id;
+            let field = ui.add(egui::TextEdit::singleline(&mut self.ask_pass).desired_width(f32::INFINITY).password(true)).labelled_by(id);
+            if field.changed() {
+                self.ask_problem = "";
+            }
+            save = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) && !self.ask_pass.is_empty();
+            if !field.has_focus() && ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            if !self.ask_problem.is_empty() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(self.ask_problem).size(12.5).color(BAD));
+            }
+            ui.add_space(14.0);
+            ui.horizontal(|ui| {
+                ui.add_enabled_ui(!self.ask_pass.is_empty(), |ui| {
+                    save |= primary(ui, match then { Then::Save => "Save", Then::Open => "Save And Open", Then::MoveIn(_) => "Save And Move In" }).clicked();
+                });
+                skip = action(ui, "Cancel", false).clicked();
+            });
+        });
+        if save {
+            if let Some(problem) = crate::system::login_problem(&name, &self.ask_pass) {
+                self.ask_problem = problem;
+                return;
+            }
+            if !crate::system::save_rdp_login(&crate::rdp::address(&name), &name, &self.ask_pass) {
+                self.ask_problem = "Windows Couldn't Save It. Try Again";
+                return;
+            }
+            match then {
+                Then::Save => e.note = format!("Saved {name}'s Password"),
+                Then::Open => {
+                    self.stage.close(&name);
+                    self.open_alts(e, vec![name.clone()]);
+                }
+                Then::MoveIn(pid) => self.moving.push((name.clone(), pid)),
+            }
+        }
+        if save || skip || shown.should_close() {
+            self.asking.remove(0);
+            self.ask_pass.clear();
+            self.ask_problem = "";
         }
     }
 
@@ -67,7 +157,7 @@ impl App {
         let busy = r.busy;
         let (mut patch, mut undo, mut add, mut open, mut show, mut open_all, mut restart) = (false, false, false, None, None, false, false);
         let (mut startup, mut shortcut, mut wide, mut remove, mut tidy) = (None, None, None, None, None);
-        let (mut hide, mut expire, mut repair) = (None, false, false);
+        let (mut hide, mut expire, mut repair, mut password) = (None, false, false, None);
         let armed = self.confirm_remove.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(4)).map(|(n, _)| n.clone());
         let ram_gb = (e.memory.1 as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0;   // what Task Manager shows: 7.99 is 8.0 GB
         let (by_cpu, by_ram) = crate::rdp::capacity(e.physical_cores, e.cores, ram_gb);
@@ -138,7 +228,7 @@ impl App {
                     let mid = rect.center().y;
                     let p = ui.painter().clone();
                     p.hline(rect.x_range(), rect.top(), Stroke::new(1.0, LINE));
-                    paint_avatar(&p, pic.as_ref(), name, egui::pos2(rect.left() + 18.0, mid), 36.0, win.is_some(), CARD);
+                    paint_avatar(&p, pic.as_ref(), egui::pos2(rect.left() + 18.0, mid), 36.0, win.is_some(), CARD);
                     line_at(&p, egui::pos2(rect.left() + 48.0, mid - 10.0), name, semi_font(14.5), TEXT, name_w - 58.0);
                     line_at(&p, egui::pos2(rect.left() + 48.0, mid + 11.0), &format!("{} at {}", if win.is_some() { "Open" } else { "Closed" }, crate::rdp::address(name)), egui::FontId::proportional(12.5), FAINT, name_w - 76.0);
                     let spot = |x: f32, w: f32| egui::Rect::from_min_size(egui::pos2(rect.left() + x, rect.top()), vec2(w, rect.height()));
@@ -162,6 +252,9 @@ impl App {
                         }
                         if menu_item(ui, Icon::Brush, "Tidy Desktop").on_hover_text("Dark mode, a black background, no see-through windows, and a bare taskbar with only File Explorer and your browser. Done in the alt the next time it's open. Hides the taskbar news for the whole PC").clicked() {
                             tidy = Some(name.clone());
+                        }
+                        if menu_item(ui, Icon::Key, "Change Saved Password").on_hover_text("For an alt you made yourself, or one whose Windows password you changed").clicked() {
+                            password = Some(name.clone());
                         }
                         ui.add_enabled_ui(busy.is_none(), |ui| {
                             if menu_item(ui, Icon::Delete, "Remove").on_hover_text("Signs the alt out and deletes its Windows account and files, Roblox in it too").clicked() {
@@ -189,8 +282,8 @@ impl App {
         }
         if self.rdp_tab == 0 {
             card(ui, "Alt Windows", "", |ui| {
-                switch_row(ui, Icon::Restart, "Fix Frozen Alts", "Connects an alt again when it stops responding, and restarts it if that doesn't help. Turn on Rejoin After A Crash too and its Roblox comes back by itself", &mut e.config.fix_frozen);
-                switch_row(ui, Icon::Window, "Open Alts In Their Own Windows", "Lowers Performance: A normal window for each alt instead of playing them inside Potato. Every picture is drawn all the time", &mut e.config.own_windows);
+                switch_row(ui, Icon::Restart, "Fix Frozen Alts", "Connects an alt again when it stops responding, and restarts it if that doesn't help. \nWith Rejoin After A Crash: its Roblox comes back by itself too. If you use a reconnect script, only run one of the two", &mut e.config.fix_frozen);
+                switch_row(ui, Icon::Window, "Open Alts In Their Own Windows", "Lowers Performance: A normal window for each alt instead of playing them inside Potato. Every picture is drawn all the time.\nWith Hide Previews: previews only cost less for alts inside Potato", &mut e.config.own_windows);
                 ui.add_enabled_ui(busy.is_none(), |ui| {
                     let mut on = r.hide_alts;
                     if switch_row(ui, Icon::Hide, "Hide Alts On The Sign-In Screen", "Your alts stop showing when Windows starts. They still open in RDP, and you're never hidden", &mut on) {
@@ -262,6 +355,9 @@ impl App {
             e.config.set_rdp_size(&name, w);
             let _ = crate::rdp::write_file(&name, w);
             let _ = crate::rdp::desktop_shortcut(&name, w);   // opens at the new size
+        }
+        if let Some(name) = password {
+            self.ask_password(&name, Then::Save);
         }
         if let Some(name) = tidy {
             e.note = match crate::rdp::request_tidy(&name) {

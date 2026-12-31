@@ -20,6 +20,10 @@ pub enum Want {
     Close,
     /// a normal window of its own (the setting)
     Own,
+    /// one opened by a desktop shortcut comes inside Potato, without connecting again
+    Join,
+    /// out of Potato, into a window of its own, without connecting again
+    Out,
 }
 
 impl Want {
@@ -30,6 +34,8 @@ impl Want {
             Want::Play { owner, at } => [2, owner as i64, at[0] as i64, at[1] as i64, at[2] as i64, at[3] as i64],
             Want::Close => [3, 0, 0, 0, 0, 0],
             Want::Own => [4, 0, 0, 0, 0, 0],
+            Want::Join => [5, 0, 0, 0, 0, 0],
+            Want::Out => [6, 0, 0, 0, 0, 0],
         }
     }
 
@@ -40,6 +46,8 @@ impl Want {
             2 => Want::Play { owner: n[1] as isize, at: [n[2] as i32, n[3] as i32, n[4] as i32, n[5] as i32] },
             3 => Want::Close,
             4 => Want::Own,
+            5 => Want::Join,
+            6 => Want::Out,
             _ => return None,
         })
     }
@@ -82,6 +90,8 @@ struct Inner {
     play: Option<(String, Px, Instant)>,
     seen: HashMap<String, Instant>,
     close: HashSet<String>,
+    join: HashSet<String>,
+    out: HashSet<String>,
     dirty: bool,
 }
 
@@ -93,6 +103,12 @@ impl Inner {
     fn want(&self, name: &str, now: Instant) -> Want {
         if self.close.contains(name) {
             return Want::Close;
+        }
+        if self.join.contains(name) {
+            return Want::Join;
+        }
+        if self.out.contains(name) {
+            return Want::Out;
         }
         if self.own {
             return Want::Own;
@@ -158,6 +174,24 @@ impl Stage {
         self.0.1.notify_all();
     }
 
+    /// Bring an alt's own window (a desktop shortcut's) into Potato. It stays connected.
+    pub fn join(&self, name: &str) {
+        let mut i = self.0.0.lock().unwrap();
+        i.out.remove(name);
+        i.join.insert(name.into());
+        i.dirty = true;
+        self.0.1.notify_all();
+    }
+
+    /// Give an alt a window of its own. It stays connected.
+    pub fn out(&self, name: &str) {
+        let mut i = self.0.0.lock().unwrap();
+        i.join.remove(name);
+        i.out.insert(name.into());
+        i.dirty = true;
+        self.0.1.notify_all();
+    }
+
     /// Every alt in a window of its own, or all of them inside Potato.
     pub fn own_windows(&self, on: bool) {
         let mut i = self.0.0.lock().unwrap();
@@ -179,8 +213,11 @@ impl Stage {
             for (hwnd, name) in crate::preview::viewers() {
                 let want = self.0.0.lock().unwrap().want(&name, Instant::now());
                 crate::preview::tell(hwnd, want);
-                if want == Want::Close {
-                    self.0.0.lock().unwrap().close.remove(&name);   // once: it may be opened again
+                match want {   // once: it may be opened again
+                    Want::Close => { self.0.0.lock().unwrap().close.remove(&name); }
+                    Want::Join => { self.0.0.lock().unwrap().join.remove(&name); }
+                    Want::Out => { self.0.0.lock().unwrap().out.remove(&name); }
+                    _ => {}
                 }
             }
         }
@@ -193,7 +230,7 @@ mod tests {
 
     #[test]
     fn wants_survive_the_trip() {
-        for w in [Want::Hidden, Want::Preview, Want::Close, Want::Own, Want::Play { owner: 0x1234_5678, at: [-5, 40, 1300, 768] }] {
+        for w in [Want::Hidden, Want::Preview, Want::Close, Want::Own, Want::Join, Want::Out, Want::Play { owner: 0x1234_5678, at: [-5, 40, 1300, 768] }] {
             assert_eq!(Want::unpack(w.pack()), Some(w));
         }
         assert_eq!(Want::unpack([9; 6]), None);
@@ -213,6 +250,10 @@ mod tests {
         let later = now + Duration::from_secs(5);   // Potato was minimized: it stopped drawing
         assert_eq!((i.want("Alt1", later), i.want("Alt2", later)), (Want::Hidden, Want::Hidden));
         drop(i);
+        s.join("Alt3");
+        assert_eq!(s.0.0.lock().unwrap().want("Alt3", now), Want::Join);
+        s.out("Alt3");
+        assert_eq!(s.0.0.lock().unwrap().want("Alt3", now), Want::Out, "the last click wins");
         s.close("Alt1");
         assert_eq!(s.0.0.lock().unwrap().want("Alt1", now), Want::Close);
         s.own_windows(true);

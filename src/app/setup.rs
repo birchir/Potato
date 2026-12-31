@@ -20,9 +20,7 @@ impl App {
             self.roblox_at = Some(Instant::now());
             for a in &r.accounts {
                 let now = setup::roblox(&e.profiles, a);
-                if self.roblox.insert(a.clone(), now.clone()).is_some_and(|was| was != now) {
-                    self.avatars.forget(a);   // someone just signed in: get their picture
-                }
+                self.roblox.insert(a.clone(), now);
             }
             self.has_point = setup::has_point();
         }

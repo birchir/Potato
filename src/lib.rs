@@ -24,6 +24,11 @@ pub mod card;
 pub mod rdp;
 pub mod light;
 pub mod live;
+#[cfg(windows)]
+pub mod fps;
+#[cfg(not(windows))]
+#[path = "fps_demo.rs"]
+pub mod fps;
 pub mod power;
 pub mod avatars;
 pub mod preview_shared;

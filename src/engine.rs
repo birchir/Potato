@@ -77,6 +77,8 @@ pub struct Engine {
     pub note: String,
     /// each client's CPU use since the last look, in percent of the whole PC
     pub cpu_pct: HashMap<u32, f32>,
+    /// frames a second each Roblox shows (missing: not known)
+    pub fps: HashMap<u32, f32>,
     /// every Roblox's CPU and RAM together, for the live graph
     pub share: crate::live::Share,
     /// restarts and crash rejoins per account, for the report
@@ -164,6 +166,7 @@ impl Engine {
             rdp: Default::default(),
             note: String::new(),
             cpu_pct: HashMap::new(),
+            fps: HashMap::new(),
             share: Default::default(),
             restarts: HashMap::new(), roblox_ids: HashMap::new(), games: HashMap::new(),
             cpu_set: HashMap::new(),
@@ -216,6 +219,7 @@ impl Engine {
             }
             std::thread::sleep(Duration::from_millis(500));
         });
+        crate::fps::start();
         std::thread::spawn(crate::setup::point_first);
         let me = engine.lock().unwrap().me.clone();
         std::thread::spawn(move || {
@@ -357,14 +361,6 @@ impl Engine {
         }
     }
 
-    /// The settings a client runs with: its Roblox account's own CPU settings once someone set them, otherwise
-    /// its Windows account's. (FPS cap and graphics always come from the Windows account: Roblox keeps them in
-    /// one file per Windows user.)
-    pub fn account_of(&self, c: &Client) -> Account {
-        self.roblox_ids.get(&c.pid).and_then(|id| self.config.accounts.get(&config::roblox_key(*id)).cloned())
-            .unwrap_or_else(|| self.config.account(&c.sid))
-    }
-
     fn close_extras(&mut self) {
         let list: Vec<(&str, u32, u64)> = self.clients.iter().map(|c| (c.sid.as_str(), c.pid, c.started)).collect();
         let extra = config::extra_clients(&self.config, &list);
@@ -390,7 +386,7 @@ impl Engine {
         };
         let untouched = (Priority::Normal, None, false, false);
         for (i, c) in list.iter().enumerate() {
-            let a = self.account_of(c);
+            let a = self.config.account(&c.sid);
             let want = if a.on { (a.priority, masks.as_ref().map(|m| m[i]), a.efficiency, a.fewer_wakeups) } else { untouched };
             let had = self.cpu_set.get(&c.pid).copied().unwrap_or(untouched);
             if want != had && system::set_cpu(c.pid, &Cpu { priority: want.0, cores: want.1, efficiency: want.2, fewer_wakeups: want.3 }) {
@@ -414,7 +410,7 @@ impl Engine {
         self.helper_set.retain(|pid, set| set.is_some() && helpers.contains(pid));
         // hard CPU caps: a job per capped client or Remote Desktop window; a lifted cap goes back to 100%
         let mut caps: Vec<(u32, u32)> = self.clients.iter().map(|c| {
-            let a = self.account_of(c);
+            let a = self.config.account(&c.sid);
             (c.pid, if a.on { a.cpu_limit } else { 0 })
         }).collect();
         if self.config.rdp_cpu_limit > 0 || !self.jobs.is_empty() {
@@ -441,6 +437,9 @@ impl Engine {
         let now = Instant::now();
         let cores = self.cores.max(1) as f32;
         self.cpu_pct.clear();
+        if let Some(fps) = crate::fps::read() {
+            self.fps = fps;
+        }
         for c in &self.clients {
             if let Some((t, at)) = self.cpu_seen.get(&c.pid) {
                 let wall = now.duration_since(*at).as_nanos() as f32 / 100.0;   // in 100 ns, like cpu_time
@@ -459,7 +458,8 @@ impl Engine {
     }
 
     /// Notice clients that closed without Potato closing them. For accounts with Rejoin After A Crash, wait
-    /// 20 seconds in case something else (like a macro) reopens them, then send them back to their server.
+    /// 20 seconds in case something else (like a macro) reopens them, then send them to
+    /// the private server picked for that Windows user, or back to the one they were in.
     fn watch_crashes(&mut self) {
         let now: HashMap<u32, String> = self.clients.iter().map(|c| (c.pid, c.sid.clone())).collect();
         for (pid, sid) in &self.last_clients {
@@ -480,8 +480,13 @@ impl Engine {
             // sooner made that close look like a crash, and the rejoin started another stuck one, all night
             let settled = system_time_now().saturating_sub(c.started) >= (config::STUCK_AFTER.as_secs() + 60) * 10_000_000;
             if a.on && a.rejoin_crashed && stale && settled {
-                let log = self.profiles.iter().find(|p| p.sid == c.sid).and_then(|p| files::client_log(&p.local, c.started));
-                if let Some(s) = rejoin::server(system::command_line(c.pid).as_deref(), log.as_deref()) {
+                let profile = self.profiles.iter().find(|p| p.sid == c.sid);
+                // the private server picked for this Windows user, else wherever it is now
+                let s = profile.and_then(|p| self.config.server(&p.name)).or_else(|| {
+                    let log = profile.and_then(|p| files::client_log(&p.local, c.started));
+                    rejoin::server(system::command_line(c.pid).as_deref(), log.as_deref())
+                });
+                if let Some(s) = s {
                     self.whereabouts.insert(c.pid, (s, Instant::now()));
                 }
             }
@@ -500,6 +505,8 @@ impl Engine {
             false
         });
         for (sid, server) in due {
+            // picked or changed since it was last looked at
+            let server = self.profiles.iter().find(|p| p.sid == sid).and_then(|p| self.config.server(&p.name)).unwrap_or(server);
             if self.send_rejoins(&[(sid.as_str(), vec![server])]) > 0 {
                 *self.restarts.entry(sid).or_default() += 1;
                 self.note = "Reopened A Roblox That Crashed".into();
@@ -988,4 +995,27 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
         };
         *r = fresh;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_crash_rejoins_the_picked_private_server() {
+        let mut e = Engine::new();
+        let alt = e.profiles.iter().find(|p| p.name == "Alt1").cloned().expect("the demo has Alt1");
+        let last = || rejoin::Server::Public { place: 7, job: "old".into() };
+        let file = helper::rejoin_dir().join(format!("{}.txt", alt.sid));
+        let crash = |e: &mut Engine| {
+            e.crashed.push((alt.sid.clone(), last(), Instant::now() - Duration::from_secs(21)));
+            e.watch_crashes();
+            rejoin::read_request(&std::fs::read_to_string(&file).expect("a rejoin was sent")).unwrap().1
+        };
+        assert_eq!(crash(&mut e), vec![last().link()], "nothing picked: back where it was");
+        assert!(e.config.save_server("Farm", "https://www.roblox.com/share?code=abc123&type=Server"));
+        e.config.server_of.insert("Alt1".into(), "Farm".into());
+        assert_eq!(crash(&mut e), vec![e.config.server("Alt1").unwrap().link()], "the private server picked for it");
+        let _ = std::fs::remove_file(file);
+    }
 }

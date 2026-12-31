@@ -10,7 +10,7 @@ impl App {
         let note = if off {
             "On. Windows won't update or restart for updates. The Microsoft Store (and Roblox from the Store) can't install or update apps until you undo this"
         } else {
-            "Windows stops updating and restarting by itself. The Microsoft Store can't install or update apps while it's on"
+            "Windows stops updating and restarting by itself. The Microsoft Store can't install or update apps while it's on.\nWith Allow Multiple RDPs: Windows updates can turn that off, and this stops them"
         };
         let mut click = false;
         row(ui, Icon::Shield, "Stop Windows Updates", note, |ui, id| {
@@ -64,7 +64,7 @@ impl App {
                     uninstall = action(ui, if busy == Some("uninstall") { "Uninstalling" } else if sure { "Click Again" } else { "Uninstall" }, busy == Some("uninstall")).labelled_by(id).clicked();
                 });
             });
-            row(ui, Icon::Exit, "Quit Potato", "Closing the window only minimizes it, so Potato keeps working", |ui, id| {
+            row(ui, Icon::Exit, "Quit Potato", "Closing the window only minimizes it, so Potato keeps working. After Quit your alts stay connected, each in its own window", |ui, id| {
                 if action(ui, "Quit", false).labelled_by(id).clicked() {
                     #[cfg(windows)]
                     crate::tray::quit();

@@ -51,6 +51,14 @@ fn headshot(id: u64) -> Option<Vec<u8>> {
     picture(&format!("{id}.png"), &format!("https://thumbnails.roblox.com/v1/users/avatar-headshot?userIds={id}&size=150x150&format=Png&isCircular=false"))
 }
 
+/// How soon to ask again for a picture that didn't come: no internet, or Roblox is still drawing it.
+const AGAIN: Duration = Duration::from_secs(10);
+
+fn username_of(id: u64) -> Option<String> {
+    let v: Value = serde_json::from_slice(&crate::engine::fetch(&format!("https://users.roblox.com/v1/users/{id}"), 15)?).ok()?;
+    v["name"].as_str().map(String::from)
+}
+
 /// A picture from Roblox's thumbnail API, kept for a day.
 fn picture(file: &str, api: &str) -> Option<Vec<u8>> {
     let cache = crate::engine::config_path().with_file_name("avatars").join(file);
@@ -104,7 +112,8 @@ pub struct Avatars {
 }
 
 impl Avatars {
-    /// Look up every account not looked up yet: `(Windows name, its AppData\Local)`.
+    /// Keep every Windows user's Roblox picture: `(Windows name, its AppData\\Local)`. Looks every few seconds until there
+    /// is one, then once a minute in case someone else signs in there.
     pub fn load(&mut self, ctx: &egui::Context, accounts: impl IntoIterator<Item = (String, PathBuf)>) {
         for (name, local) in accounts {
             let key = name.to_lowercase();
@@ -113,17 +122,23 @@ impl Avatars {
             }
             let (found, ctx) = (self.found.clone(), ctx.clone());
             std::thread::spawn(move || {
-                let Some((id, username)) = roblox_user(&local) else { return };
-                let image = headshot(id).and_then(|b| decode(&b));
-                found.lock().unwrap().insert(key, Found { username, image });
-                ctx.request_repaint();
+                let mut shown = None;
+                loop {
+                    // signed in nowhere, or in a file Roblox changed: whoever last played there
+                    let who = roblox_user(&local).or_else(|| shown.is_none().then(|| crate::files::last_player(&local)).flatten().map(|id| (id, String::new())));
+                    if let Some((id, name)) = who.filter(|(id, _)| shown != Some(*id)) {
+                        let username = if name.is_empty() { username_of(id).unwrap_or_default() } else { name };
+                        let image = headshot(id).and_then(|b| decode(&b));
+                        if image.is_some() {
+                            shown = Some(id);
+                        }
+                        found.lock().unwrap().insert(key.clone(), Found { username, image });
+                        ctx.request_repaint();
+                    }
+                    std::thread::sleep(if shown.is_some() { Duration::from_secs(60) } else { AGAIN });
+                }
             });
         }
-    }
-
-    /// Look this Windows user up again: someone just signed in to Roblox there.
-    pub fn forget(&mut self, name: &str) {
-        self.asked.remove(&name.to_lowercase());
     }
 
     /// Look up games: their name and icon, under `game_key(id)`.
@@ -156,12 +171,17 @@ impl Avatars {
             }
             let (found, ctx) = (self.found.clone(), ctx.clone());
             std::thread::spawn(move || {
-                let username = crate::engine::fetch(&format!("https://users.roblox.com/v1/users/{id}"), 15)
-                    .and_then(|j| serde_json::from_slice::<Value>(&j).ok()).and_then(|v| v["name"].as_str().map(String::from));
-                let Some(username) = username else { return };
-                let image = headshot(id).and_then(|b| decode(&b));
-                found.lock().unwrap().insert(key, Found { username, image });
-                ctx.request_repaint();
+                loop {
+                    let username = username_of(id).unwrap_or_default();
+                    let image = headshot(id).and_then(|b| decode(&b));
+                    let done = image.is_some() && !username.is_empty();
+                    found.lock().unwrap().insert(key.clone(), Found { username, image });
+                    ctx.request_repaint();
+                    if done {
+                        return;
+                    }
+                    std::thread::sleep(AGAIN);
+                }
             });
         }
     }
@@ -173,10 +193,10 @@ impl Avatars {
 
     pub fn texture(&mut self, ctx: &egui::Context, name: &str) -> Option<egui::TextureHandle> {
         let key = name.to_lowercase();
-        if let Some(t) = self.textures.get(&key) {
-            return Some(t.clone());
-        }
-        let image = self.found.lock().unwrap().get_mut(&key)?.image.take()?;
+        // a new picture first: someone else may have signed in there
+        let Some(image) = self.found.lock().unwrap().get_mut(&key).and_then(|f| f.image.take()) else {
+            return self.textures.get(&key).cloned();
+        };
         let t = ctx.load_texture(format!("avatar-{key}"), image, egui::TextureOptions::LINEAR);
         self.textures.insert(key, t.clone());
         Some(t)

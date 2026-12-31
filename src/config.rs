@@ -128,8 +128,7 @@ impl Default for Account {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Config {
-    /// by Windows account SID, or `roblox:<user id>` for one Roblox account's own CPU settings (see
-    /// `Engine::account_of`); accounts not listed get `Account::default()`
+    /// by Windows account SID; accounts not listed get `Account::default()`
     pub accounts: BTreeMap<String, Account>,
     /// logical cores each client gets to itself (0 = off: Windows decides)
     pub cores_per_client: u32,
@@ -202,11 +201,6 @@ impl Default for Config {
     }
 }
 
-/// The settings key for one Roblox account (by user id), next to the Windows accounts' SIDs.
-pub fn roblox_key(id: u64) -> String {
-    format!("roblox:{id}")
-}
-
 impl Config {
     /// The window size an alt's Remote Desktop opens at: 1366x768 unless picked otherwise.
     pub fn rdp_size(&self, name: &str) -> (u32, u32) {
@@ -216,7 +210,7 @@ impl Config {
 
     /// The private server an alt joins, if one is picked for it and still saved.
     pub fn server(&self, alt: &str) -> Option<crate::rejoin::Server> {
-        let name = self.server_of.get(alt)?;
+        let name = self.server_of.iter().find(|(a, _)| a.eq_ignore_ascii_case(alt))?.1;
         self.servers.iter().find(|(n, _)| n == name).and_then(|(_, link)| crate::rejoin::from_link(link))
     }
 
@@ -279,7 +273,7 @@ impl Config {
         let Ok(v) = serde_json::from_str::<Value>(text) else { return d };
         let names = |v: &Value| -> Vec<String> { v.as_array().map(|a| a.iter().filter_map(|n| n.as_str()).filter(|n| crate::rdp::valid_name(n)).map(String::from).collect()).unwrap_or_default() };
         let num = |v: &Value, or: u32| v.as_u64().map(|n| n as u32).unwrap_or(or);
-        let accounts = v["accounts"].as_object().map(|m| m.iter().map(|(sid, a)| {
+        let accounts = v["accounts"].as_object().map(|m| m.iter().filter(|(sid, _)| !sid.starts_with("roblox:")).map(|(sid, a)| {   // older Potatos let a Roblox account have its own
             let base = Account::default();
             let flag = |k: &str, or: bool| a[k].as_bool().unwrap_or(or);
             (sid.clone(), Account {
@@ -525,6 +519,9 @@ mod tests {
         assert!(c.hide_previews);
         assert_eq!(c.servers.len(), 1);
         assert_eq!(c.server("Alt1"), Some(crate::rejoin::Server::Shared { code: "b2".into() }));
+        assert_eq!(c.server("alt1"), c.server("Alt1"), "Windows names ignore case");
+        let old = Config::from_json(r#"{"accounts":{"roblox:5":{"on":false},"S-1-5-21-4":{"mute":true}}}"#);
+        assert!(old.accounts.len() == 1 && old.account("S-1-5-21-4").mute, "settings are per Windows user only");
         assert_eq!(c.server("Alt2"), None);
         c.drop_server("Farm");
         assert!(c.servers.is_empty() && c.server_of.is_empty());

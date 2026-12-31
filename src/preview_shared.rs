@@ -17,8 +17,10 @@ pub struct Win {
     pub pid: u32,
     pub kind: Kind,
     pub minimized: bool,
-    /// Windows' own Remote Desktop app: on the taskbar, not something Potato can show inside itself
+    /// a Remote Desktop in a window of its own, not inside Potato
     pub outside: bool,
+    /// drawn by Potato, not Windows' own Remote Desktop app: it can come inside without connecting again
+    pub ours: bool,
     /// how its connection is doing, for an alt open inside Potato (None: any other window)
     pub link: Option<crate::stage::Link>,
 }
@@ -42,6 +44,17 @@ pub fn rdp_label(title: &str) -> String {
     if t.is_empty() { "Remote Desktop".into() } else { t.to_string() }
 }
 
+/// `room`, or the middle of it when it's bigger than the alt's own screen: Windows' control never draws an alt larger
+/// than that, it fills the rest with grey.
+pub fn no_bigger(room: Px, (w, h): (i32, i32)) -> Px {
+    let (rw, rh) = (room[2] - room[0], room[3] - room[1]);
+    if rw <= w && rh <= h {
+        return room;
+    }
+    let (x, y) = (room[0] + (rw - w) / 2, room[1] + (rh - h) / 2);
+    [x, y, x + w, y + h]
+}
+
 /// Fit a `src` sized picture inside `tile` (keeping its shape, centered), then cut it to `clip`. Returns where it
 /// goes on screen and the matching part of the source, or None when none of it is on screen.
 pub fn fit(tile: Px, clip: Px, src: (i32, i32)) -> Option<(Px, Px)> {
@@ -61,6 +74,12 @@ pub fn fit(tile: Px, clip: Px, src: (i32, i32)) -> Option<(Px, Px)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_alt_never_gets_a_grey_edge() {
+        assert_eq!(no_bigger([10, 10, 1010, 572], (1366, 768)), [10, 10, 1010, 572], "smaller: it fills the space");
+        assert_eq!(no_bigger([0, 0, 1766, 968], (1366, 768)), [200, 100, 1566, 868], "bigger: the middle");
+    }
 
     #[test]
     fn fits_and_clips() {

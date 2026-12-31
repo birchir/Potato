@@ -213,6 +213,15 @@ pub fn client_log(local: &Path, started: u64) -> Option<String> {
     Some(String::from_utf8_lossy(&fs::read(best.1).ok()?).into_owned())
 }
 
+/// Who last joined a game on this Windows user, from Roblox's newest logs.
+pub fn last_player(local: &Path) -> Option<u64> {
+    let mut logs: Vec<_> = fs::read_dir(local.join("Roblox").join("logs")).ok()?.flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains("Player"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path()))).collect();
+    logs.sort_by(|a, b| b.cmp(a));
+    logs.iter().take(5).find_map(|(_, p)| log_join(&String::from_utf8_lossy(&fs::read(p).ok()?)).map(|(id, _)| id))
+}
+
 /// The Roblox user id a client plays as and the game it's in (its universe), from its log (the line launchers read
 /// too: `[FLog::GameJoinLoadTime] Report game_join_loadtime: ... universeid:N, ... userid:N`). It's there once the
 /// client has joined a game; several Roblox accounts under one Windows user each have their own log.
@@ -227,6 +236,21 @@ pub fn log_join(log: &str) -> Option<(u64, Option<u64>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn finds_who_last_played() {
+        let dir = std::env::temp_dir().join(format!("potato-last-player-{}", std::process::id()));
+        let logs = dir.join("Roblox").join("logs");
+        fs::create_dir_all(&logs).unwrap();
+        assert_eq!(last_player(&dir), None);
+        for (i, line) in ["game_join_loadtime: universeid:7, userid:11, x", "game_join_loadtime: universeid:7, userid:22, x", "never joined"].iter().enumerate() {
+            let p = logs.join(format!("{i}_Player.log"));
+            fs::write(&p, line).unwrap();
+            fs::File::options().write(true).open(&p).unwrap().set_modified(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1000 + i as u64)).unwrap();
+        }
+        assert_eq!(last_player(&dir), Some(22), "the newest log that joined a game");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn reads_user_id_from_log() {

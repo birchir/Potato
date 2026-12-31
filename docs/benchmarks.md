@@ -2,6 +2,8 @@
 
 Potato next to other tools, measured on 2026-12-31. Every reading is here, including the ones Potato loses.
 
+Potato's version numbers started again at 1.0.0 after this. The 1.11.1, 1.12.1 and 1.13.1 below are builds from before that.
+
 ## Running An Alt
 
 Every reading, in % of one CPU core. Lower is better. Each one is an average over 40 seconds.
@@ -40,6 +42,19 @@ Every reading, in % of one CPU core. Lower is better. Each one is an average ove
 - **1.12.1, hidden.** Measured in the second session, 30 seconds each.
 - **The preview.** Up to 1.11.1 Potato's small preview cost nearly as much as playing the alt when the picture never stopped
   moving. 1.12.1 fixes that. It was measured later the same day, in the same virtual machine.
+
+### Three Alts, In And Out Of Potato
+
+Three alts at once, two of them with a moving picture, averaged over 20 seconds on the same kind of virtual machine, with
+an unreleased build after 1.13.1. Remote Desktop, Potato, Windows' desktop drawing and its remote service together, in %
+of one CPU core.
+
+| The Alts Are | Reading 1 | Reading 2 |
+|---|---|---|
+| In Windows' own Remote Desktop windows | 46.6 | |
+| Inside Potato, hidden | 20.8 | 17.6 |
+
+Roblox itself isn't counted.
 
 ## Freeing RAM
 

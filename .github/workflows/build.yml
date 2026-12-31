@@ -1,11 +1,13 @@
+# Every push to main is tested and built. Release Please keeps a "release" pull request open with the next version number
+# and the changelog, worked out from the commit titles (feat: = 1.X.0, fix: = 1.0.X, feat!: = X.0.0). Merging it makes the
+# tag and a draft release with Potato.exe in it. Publishing the draft is what sends the update to everyone.
 name: build
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
 permissions:
-  contents: write
+  contents: read
 jobs:
   windows:
     runs-on: windows-latest
@@ -17,11 +19,27 @@ jobs:
         with:
           name: Potato
           path: target/release/potato.exe
-      - if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
+  release:
+    needs: windows
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+      - if: steps.release.outputs.release_created
+        uses: actions/download-artifact@v4
+        with:
+          name: Potato
+      - if: steps.release.outputs.release_created
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
         run: |
-          cp target/release/potato.exe Potato.exe
+          mv potato.exe Potato.exe
           sha256sum Potato.exe > SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" Potato.exe SHA256SUMS.txt --title "Potato ${GITHUB_REF_NAME#v}" --notes "Download Potato.exe and run it. Windows may warn because the app isn't signed: More Info, then Run Anyway. SHA-256 is in SHA256SUMS.txt."
+          gh release upload "$TAG" Potato.exe SHA256SUMS.txt

@@ -113,23 +113,11 @@ fn draw_the_other_sizes_and_pages() {
     save(&mut h, "accounts");
     h.get_by_label("Shedletsky, on Jay").click();
     h.run_steps(6);
-    save(&mut h, "roblox-account");
-    // its own CPU settings are saved under its Roblox id, apart from Jay's
-    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Its Own CPU Settings").click();
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::RadioButton, "Low").click();
-    h.run_steps(4);
-    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Fewer Wake-Ups").scroll_to_me();   // the last row of the panel
+    assert!(h.query_by_label("Its Own CPU Settings").is_none() && h.query_all_by_label("Lowest Graphics").count() > 0, "a Roblox opens its Windows user's settings");
+    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Rejoin After A Crash").scroll_to_me();
     h.run_steps(30);
-    h.get_by_role_and_label(egui::accesskit::Role::Switch, "Fewer Wake-Ups").click();
-    h.run_steps(20);
-    save(&mut h, "fewer-wake-ups");
-    for _ in 0..20 {
-        std::thread::sleep(std::time::Duration::from_millis(50));
-        h.run_steps(1);
-    }
-    assert_eq!(saved()["accounts"]["roblox:261"]["priority"], "idle", "Shedletsky's own priority saved");
-    assert_eq!(saved()["accounts"]["roblox:261"]["fewerWakeups"], true, "Fewer Wake-Ups saved");
+    assert!(h.query_by_label("Private Server").is_some(), "the private server sits under Rejoin After A Crash");
+    save(&mut h, "roblox-account");
     let mut h = harness([1180.0, 800.0]);
     h.get_by_role_and_label(egui::accesskit::Role::Tab, "Performance").click();
     h.run_steps(4);
@@ -172,6 +160,11 @@ fn play_set_up_and_private_servers() {
     h.get_by_role_and_label(Role::Button, "Back").click();
     steps(&mut h, 4);
     assert!(h.query_by_label("Live Windows").is_some(), "Back goes to the Overview");
+    h.get_by_label("Picture Of Alt1").click();
+    steps(&mut h, 6);
+    h.get_by_role_and_label(Role::Button, "Move Out").click();
+    steps(&mut h, 4);
+    assert!(h.query_by_label("Live Windows").is_some(), "a moved out alt has its own window, so its page closes");
 
     h.get_by_role_and_label(Role::Tab, "RDPs").click();
     steps(&mut h, 4);
@@ -199,6 +192,23 @@ fn play_set_up_and_private_servers() {
     assert_eq!(saved()["serverOf"]["Alt1"], "Farm", "each alt has its own server");
     save(&mut h, "private-servers");
     h.get_all_by_role_and_label(Role::Button, "Join").next().unwrap();
+    // the desktop user picks one next to Rejoin After A Crash
+    h.get_by_role_and_label(Role::Tab, "Accounts").click();
+    steps(&mut h, 4);
+    h.get_by_label("Main").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::Switch, "Rejoin After A Crash").scroll_to_me();
+    steps(&mut h, 20);
+    h.get_by_role_and_label(Role::Switch, "Rejoin After A Crash").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::ComboBox, "Private Server").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::Button, "Farm").click();
+    steps(&mut h, 4);
+    assert_eq!(saved()["serverOf"]["Main"], "Farm", "a crash sends it to the picked server");
+    save(&mut h, "rejoin-server");
+    h.get_by_role_and_label(Role::Tab, "RDPs").click();
+    steps(&mut h, 4);
 
     h.get_by_role_and_label(Role::Tab, "Alts").click();
     steps(&mut h, 4);
@@ -263,8 +273,31 @@ fn click_and_type_everywhere() {
     h.get_by_role_and_label(Role::Button, "Show Previews").click();
     steps(&mut h, 20);
     save(&mut h, "move-in");
+    // no saved password: it asks, checks it with Windows, and only then moves the alt
+    let missing = || potato::system::NO_LOGIN.load(std::sync::atomic::Ordering::Relaxed);
+    potato::system::NO_LOGIN.store(true, std::sync::atomic::Ordering::Relaxed);
     h.get_by_role_and_label(Role::Button, "Move Alt1 Into Potato").click();
+    steps(&mut h, 6);
+    h.get_by_role_and_label(Role::Button, "Cancel").click();
     steps(&mut h, 4);
+    assert!(h.query_by_label("Windows Password").is_none() && missing(), "Cancel changes nothing");
+    h.get_by_role_and_label(Role::Button, "Move Alt1 Into Potato").click();
+    steps(&mut h, 6);
+    h.get_by_role_and_label(Role::PasswordInput, "Windows Password").type_text("wrong");
+    steps(&mut h, 2);
+    h.get_by_role_and_label(Role::Button, "Save And Move In").click();
+    steps(&mut h, 4);
+    assert!(h.query_by_label("That Password Is Wrong").is_some() && missing(), "a wrong password is never saved");
+    save(&mut h, "alt-password");
+    h.get_by_role_and_label(Role::PasswordInput, "Windows Password").focus();
+    steps(&mut h, 2);
+    h.key_press_modifiers(egui::Modifiers::COMMAND, egui::Key::A);
+    steps(&mut h, 1);
+    h.get_by_role_and_label(Role::PasswordInput, "Windows Password").type_text("right");
+    steps(&mut h, 2);
+    h.key_press(egui::Key::Enter);
+    steps(&mut h, 4);
+    assert!(h.query_by_label("Windows Password").is_none() && !missing(), "the right one is saved and the alt moves in");
     potato::preview::OUTSIDE.store(false, std::sync::atomic::Ordering::Relaxed);
     assert!(h.query_by_label("Picture Of Alt1").is_some());
     // the command bar's buttons each do something
@@ -392,11 +425,12 @@ fn click_and_type_everywhere() {
     // RDPs: the lag switches answer (the demo Windows keeps its answers, so the toast is the check)
     h.get_by_role_and_label(Role::Tab, "RDP Speed").click();
     steps(&mut h, 4);
-    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "60 FPS In RDPs uses more CPU");
+    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 2, "60 FPS In RDPs and Keep Minimized RDPs Running use more CPU");
+    assert!(h.query_all_by_label("Restart The PC").count() >= 3 && h.query_by_label_contains("With FPS Cap:").is_some(), "settings say what they need and what they work with");
     h.get_by_role_and_label(Role::Switch, "60 FPS In RDPs").click();
     steps(&mut h, 30);
-    assert!(h.query_by_label_contains("Restart The PC").is_some(), "a switch changes Windows");
-    for (name, says) in [("Use The Graphics Card In RDPs", "Restart The PC"), ("Use The Older RDP Display Driver", "Restart The PC"), ("Keep Minimized RDPs Running", "Reconnect Your RDPs")] {
+    assert!(h.query_all_by_label_contains("Restart The PC To").count() > 0, "a switch changes Windows");
+    for (name, says) in [("Use The Graphics Card In RDPs", "Restart The PC To"), ("Use The Older RDP Display Driver", "Restart The PC To"), ("Keep Minimized RDPs Running", "Reconnect Your RDPs")] {
         h.get_by_role_and_label(Role::Switch, name).click();
         steps(&mut h, 30);
         assert!(h.query_by_label_contains(says).is_some(), "{name}");

@@ -8,6 +8,9 @@ fn main() -> eframe::Result {
     if let Ok(me) = std::env::current_exe() {
         let old = me.with_extension("old");
         std::thread::spawn(move || {
+            if old.exists() {
+                system::refresh_icon(&me);
+            }
             for _ in 0..30 {
                 if std::fs::remove_file(&old).is_ok() || !old.exists() {
                     break;

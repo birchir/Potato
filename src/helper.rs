@@ -431,6 +431,7 @@ pub fn install() -> bool {
             return false;
         }
         let _ = std::fs::remove_file(exe.with_extension("old"));
+        crate::system::refresh_icon(&exe);   // the alts' desktop shortcuts show this copy's icon
     }
     remove_old();
     crate::system::set_startup(Some(&format!("\"{}\" --helper", exe.display())))

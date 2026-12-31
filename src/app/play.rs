@@ -32,7 +32,7 @@ impl App {
             }
             ui.add_space(6.0);
             if names.len() > 1 {
-                egui::ScrollArea::horizontal().max_width(ui.available_width() - 250.0).id_salt("alts").show(ui, |ui| {
+                egui::ScrollArea::horizontal().max_width(ui.available_width() - 340.0).id_salt("alts").show(ui, |ui| {
                     let mut at = names.iter().position(|n| n == name).unwrap_or(usize::MAX);
                     let options: Vec<(usize, &str)> = names.iter().map(String::as_str).enumerate().collect();
                     if segmented(ui, egui::Id::unique("play-alt"), &mut at, &options) {
@@ -43,8 +43,16 @@ impl App {
                 ui.label(semi(name, 15.0).color(TEXT));
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if link.is_some() && action(ui, "Close", false).on_hover_text("Closes this window. The alt stays signed in and its Roblox keeps running").clicked() {
-                    self.stage.close(name);
+                let sure = self.confirm_disconnect.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
+                if link.is_some() && action(ui, if sure { "Click Again" } else { "Disconnect" }, false).on_hover_text("Macros in it stop, and its Roblox can crash. To only hide it, click Back").clicked() {
+                    self.confirm_disconnect = (!sure).then(Instant::now);
+                    if sure {
+                        self.stage.close(name);
+                        self.page = self.back.clone();
+                    }
+                }
+                if link.is_some() && !e.config.own_windows && action(ui, "Move Out", false).on_hover_text("Gives this alt its own window. It stays connected and its Roblox keeps running, but it uses more CPU than inside Potato").clicked() {
+                    self.stage.out(name);
                     self.page = self.back.clone();
                 }
                 let mine = || e.clients.iter().filter(|c| c.user.eq_ignore_ascii_case(name));
@@ -61,7 +69,7 @@ impl App {
             None => Some("Opening"),
             Some(l) => l.word(),
         };
-        if word.is_none() {
+        if word.is_none() && self.asking.is_empty() {   // the alt's own window would cover the password box
             let ppp = ui.ctx().pixels_per_point();
             let px = [room.left(), room.top(), room.right(), room.bottom()].map(|v| (v * ppp) as i32);
             if let Some((at, _)) = crate::preview::fit(px, px, (size.0 as i32, size.1 as i32)) {
@@ -75,7 +83,7 @@ impl App {
             let closed = link.is_none() && self.opened.as_ref().is_none_or(|(n, t)| n != name || t.elapsed() > Duration::from_secs(15));
             let stopped = closed || matches!(link, Some(Link::Stuck | Link::Refused));
             let note = match link {
-                Some(Link::Refused) => "Its saved password is missing or wrong. Type its name and password under New Alt on the RDPs page",
+                Some(Link::Refused) => "Its saved password is missing or wrong",
                 Some(Link::Stuck) => "Potato already tried to fix it. Restarting closes everything open in it",
                 _ => "",
             };
@@ -92,6 +100,10 @@ impl App {
                         self.opened = Some((name.into(), Instant::now()));
                         let n = name.to_string();
                         engine::refresh_rdp(e.rdp.clone(), Some("again"), move || crate::rdp::restart_alt(&n, size));
+                    }
+                } else if link == Some(Link::Refused) {
+                    if primary(ui, "Type Its Password").clicked() {
+                        self.ask_password(name, Then::Open);
                     }
                 } else if primary(ui, if closed { "Open" } else { "Try Again" }).clicked() {
                     self.stage.close(name);

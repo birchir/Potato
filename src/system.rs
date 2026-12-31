@@ -605,6 +605,28 @@ fn register_toast_name() -> &'static std::path::Path {
     })
 }
 
+/// Windows keeps its own copies of a program's icon, so after an update the taskbar, desktop shortcuts and search would
+/// go on showing the old one.
+pub fn refresh_icon(exe: &std::path::Path) {
+    use windows::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNE_UPDATEITEM, SHCNF_FLAGS, SHCNF_IDLIST, SHCNF_PATHW, SHChangeNotify};
+    let path = exe.as_os_str().encode_wide_z();
+    unsafe {
+        SHChangeNotify(SHCNE_UPDATEITEM, SHCNF_PATHW, Some(path.as_ptr().cast()), None);
+        SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_FLAGS(SHCNF_IDLIST.0), None, None);
+    }
+    // search has its own folder of icon pictures, named after each program; it makes a missing one again
+    let Some(local) = std::env::var_os("LOCALAPPDATA") else { return };
+    let Ok(apps) = std::fs::read_dir(PathBuf::from(local).join("Packages")) else { return };
+    for app in apps.flatten().filter(|a| a.file_name().to_string_lossy().starts_with("Microsoft.Windows.Search")) {
+        let Ok(sizes) = std::fs::read_dir(app.path().join("LocalState").join("AppIconCache")) else { continue };
+        for icon in sizes.flatten().filter_map(|d| std::fs::read_dir(d.path()).ok()).flatten().flatten() {
+            if icon.file_name().to_string_lossy().to_lowercase().contains("potato_exe") {
+                let _ = std::fs::remove_file(icon.path());
+            }
+        }
+    }
+}
+
 /// (in use, total) bytes of RAM.
 pub fn memory() -> (u64, u64) {
     let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
@@ -690,8 +712,25 @@ pub fn powershell(script: &str, env: &[(&str, &str)]) -> Result<String, String> 
     }
 }
 
-/// Save a Remote Desktop login in Credential Manager (what `cmdkey /generic:TERMSRV/<host>` does), so mstsc
-/// signs in without asking and the password never sits in a file or a command line.
+/// Why Windows won't take this password for a user of this PC, or None when it's right. A reason other than the
+/// password itself (a sign-in rule, say) means the password was accepted.
+pub fn login_problem(user: &str, password: &str) -> Option<&'static str> {
+    use windows::Win32::Foundation::{ERROR_ACCOUNT_LOCKED_OUT, ERROR_LOGON_FAILURE, HANDLE};
+    use windows::Win32::Security::{LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, LogonUserW};
+    let [user, here, pass] = [user, ".", password].map(|t| std::ffi::OsStr::new(t).encode_wide_z());
+    let mut token = HANDLE::default();
+    let tried = unsafe { LogonUserW(PCWSTR(user.as_ptr()), PCWSTR(here.as_ptr()), PCWSTR(pass.as_ptr()), LOGON32_LOGON_NETWORK, LOGON32_PROVIDER_DEFAULT, &mut token) };
+    match tried {
+        Ok(()) => {
+            let _ = unsafe { CloseHandle(token) };
+            None
+        }
+        Err(e) if e.code() == ERROR_LOGON_FAILURE.to_hresult() => Some("That Password Is Wrong"),
+        Err(e) if e.code() == ERROR_ACCOUNT_LOCKED_OUT.to_hresult() => Some("Windows Locked This Account After Too Many Tries. Wait 10 Minutes"),
+        Err(_) => None,
+    }
+}
+
 /// The login `save_rdp_login` stored for a Remote Desktop address, as (user, password).
 pub fn read_rdp_login(host: &str) -> Option<(String, String)> {
     use windows::Win32::Security::Credentials::{CRED_TYPE_GENERIC, CREDENTIALW, CredFree, CredReadW};
@@ -708,6 +747,8 @@ pub fn read_rdp_login(host: &str) -> Option<(String, String)> {
     }
 }
 
+/// Save a Remote Desktop login in Credential Manager (what `cmdkey /generic:TERMSRV/<host>` does), so mstsc
+/// signs in without asking and the password never sits in a file or a command line.
 pub fn save_rdp_login(host: &str, user: &str, password: &str) -> bool {
     use windows::Win32::Security::Credentials::{CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredWriteW};
     let mut target = std::ffi::OsStr::new(&format!("TERMSRV/{host}")).encode_wide_z();

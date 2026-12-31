@@ -2,6 +2,25 @@
 use super::*;
 
 impl App {
+    /// The private server one Windows user's Roblox goes back to after a crash.
+    pub(super) fn server_row(&mut self, ui: &mut Ui, e: &mut Engine, name: &str, rejoins: bool) {
+        let note = match (e.config.servers.is_empty(), rejoins) {
+            (true, _) => "Save a private server link first, then pick it here. Until then it goes back to the server it was in",
+            (_, true) => "Where Rejoin After A Crash sends it. Last Server is the one it was in when it crashed",
+            _ => "Where its Roblox belongs.\nWith Rejoin After A Crash: turn that on to come back here after a crash",
+        };
+        row(ui, Icon::Link, "Private Server", note, |ui, id| {
+            if e.config.servers.is_empty() {
+                if action(ui, "Add One", false).labelled_by(id).clicked() {
+                    self.page = Page::RemoteDesktop;
+                    self.rdp_tab = 1;
+                }
+            } else {
+                server_pick(ui, e, name, id, "Last Server");
+            }
+        });
+    }
+
     pub(super) fn servers_cards(&mut self, ui: &mut Ui, e: &mut Engine, alts: &[String]) {
         let (mut add, mut drop, mut join) = (false, None, None);
         card(ui, "Saved Servers", "", |ui| {
@@ -32,16 +51,9 @@ impl App {
                 empty(ui, Icon::Desktop, "No Alts Yet", "Add one on the Alts tab");
             }
             for a in alts {
-                let options: Vec<(usize, String)> = std::iter::once((usize::MAX, "None".to_string())).chain(e.config.servers.iter().map(|s| s.0.clone()).enumerate()).collect();
-                let mut at = e.config.server_of.get(a).and_then(|n| e.config.servers.iter().position(|s| s.0 == *n)).unwrap_or(usize::MAX);
-                row(ui, Icon::Person, a, "Join closes its Roblox and opens it again in this server", |ui, id| {
-                    ui.add_enabled_ui(at != usize::MAX, |ui| if button(ui, None, "Join", false, true).on_hover_text(format!("Sends {a} there")).clicked() { join = Some(a.clone()) });
-                    if dropdown(ui, &format!("server-{a}"), id, &mut at, &options) {
-                        match e.config.servers.get(at) {
-                            Some((name, _)) => { e.config.server_of.insert(a.clone(), name.clone()); }
-                            None => { e.config.server_of.remove(a); }
-                        }
-                    }
+                row(ui, Icon::Person, a, "Join sends it there now. Rejoin After A Crash on its page sends it back there by itself", |ui, id| {
+                    ui.add_enabled_ui(e.config.server(a).is_some(), |ui| if button(ui, None, "Join", false, true).on_hover_text(format!("Sends {a} there")).clicked() { join = Some(a.clone()) });
+                    server_pick(ui, e, a, id, "None");
                 });
             }
         });
@@ -57,6 +69,18 @@ impl App {
             if !self.wins.iter().any(|w| w.kind == Kind::Rdp(a.clone())) {
                 self.open_alts(e, vec![a]);   // it joins once it's signed in
             }
+        }
+    }
+}
+
+/// Pick one of the saved private servers for a Windows user; `none` is what no pick is called.
+fn server_pick(ui: &mut Ui, e: &mut Engine, name: &str, label: egui::Id, none: &str) {
+    let options: Vec<(usize, String)> = std::iter::once((usize::MAX, none.to_string())).chain(e.config.servers.iter().map(|s| s.0.clone()).enumerate()).collect();
+    let mut at = e.config.server_of.get(name).and_then(|n| e.config.servers.iter().position(|s| s.0 == *n)).unwrap_or(usize::MAX);
+    if dropdown(ui, &format!("server-{name}"), label, &mut at, &options) {
+        match e.config.servers.get(at) {
+            Some((server, _)) => { e.config.server_of.insert(name.into(), server.clone()); }
+            None => { e.config.server_of.remove(name); }
         }
     }
 }

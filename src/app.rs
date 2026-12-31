@@ -95,6 +95,15 @@ pub struct App {
     /// the Remote Desktop page's new alt boxes
     new_name: String,
     new_pass: String,
+    /// alts waiting for you to type their password, and what happens once it's right
+    asking: Vec<(String, Then)>,
+    /// alts on their way into Potato, one at a time, and the one connecting now
+    moving: Vec<(String, u32)>,
+    moved: Option<(String, Instant)>,
+    /// the Disconnect button waiting for its second click
+    confirm_disconnect: Option<Instant>,
+    ask_pass: String,
+    ask_problem: &'static str,
     /// the action running in the background, if any (so the window never waits on it)
     busy: Arc<Mutex<Option<&'static str>>>,
     /// the last result shown as a toast, and when it appeared (the window's own clock, so animation stays in step)
@@ -106,8 +115,8 @@ pub struct App {
     avatars: crate::avatars::Avatars,
     /// the potato powering a PC behind every page's title (scripts/field.py draws it)
     field: Option<egui::TextureHandle>,
-    /// the RAM sticks in the Overview's first box (scripts/ram.py)
-    ram_art: Option<egui::TextureHandle>,
+    /// the PC parts in the Overview's boxes: RAM, processor, PC case, brush (scripts/parts.py)
+    parts: [Option<egui::TextureHandle>; 4],
     /// the graph on the Overview shows RAM instead of CPU
     graph_ram: bool,
     /// the part of the RDPs and Performance pages showing
@@ -130,6 +139,15 @@ pub struct App {
     wins_at: Option<Instant>,
     #[cfg(windows)]
     _tray: Option<tray_icon::TrayIcon>,
+}
+
+/// What typing an alt's password was for.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    Save,
+    Open,
+    /// bring the Remote Desktop window of this program into Potato
+    MoveIn(u32),
 }
 
 impl App {
@@ -167,13 +185,24 @@ impl App {
             webhook_text: None,
             new_name: String::new(),
             new_pass: String::new(),
+            asking: Vec::new(),
+            moving: Vec::new(),
+            moved: None,
+            confirm_disconnect: None,
+            ask_pass: String::new(),
+            ask_problem: "",
             busy: Arc::default(),
             toast: None,
             power: Arc::default(),
             tile_w: None,
             avatars: Default::default(),
             field: art(&cc.egui_ctx, "field", include_bytes!("../assets/field.png")),
-            ram_art: art(&cc.egui_ctx, "ram", include_bytes!("../assets/ram.png")),
+            parts: [
+                art(&cc.egui_ctx, "ram", include_bytes!("../assets/ram.png")),
+                art(&cc.egui_ctx, "cpu", include_bytes!("../assets/cpu.png")),
+                art(&cc.egui_ctx, "case", include_bytes!("../assets/case.png")),
+                art(&cc.egui_ctx, "brush", include_bytes!("../assets/brush.png")),
+            ],
             graph_ram: false,
             rdp_tab: 0,
             perf_tab: 0,
@@ -323,6 +352,8 @@ impl eframe::App for App {
                 });
             });
         });
+        self.password_window(ui, &mut e);
+        self.keep_moving(ui.ctx(), &mut e);
         if (self.page.clone(), self.rdp_tab, self.perf_tab) != page_before {
             self.page_at = ui.input(|i| i.time);
         }
@@ -429,7 +460,8 @@ impl App {
                 let mine = e.clients.iter().filter(|c| c.sid == p.sid);
                 let (open, ram) = mine.fold((0, 0), |(n, r), c| (n + 1, r + c.ram));
                 let value = if open > 0 { gb(ram) } else { "Closed".into() };
-                if side_account(ui, None, &p.name, &value, open > 0, self.page == Page::Account(p.sid.clone())).clicked() {
+                let pic = self.avatars.texture(ui.ctx(), &p.name);
+                if side_account(ui, pic.as_ref(), &p.name, &value, open > 0, self.page == Page::Account(p.sid.clone())).clicked() {
                     self.page = Page::Account(p.sid.clone());
                 }
             }
@@ -444,7 +476,7 @@ impl App {
             ui.painter().rect_filled(foot, 10.0, CARD);
         }
         let mid = foot.center().y;
-        paint_avatar(ui.painter(), pic.as_ref(), &me.name, egui::pos2(if slim { foot.center().x } else { foot.left() + 24.0 }, mid), 30.0, e.clients.iter().any(|c| c.sid == me.sid), CHROME);
+        paint_avatar(ui.painter(), pic.as_ref(), egui::pos2(if slim { foot.center().x } else { foot.left() + 24.0 }, mid), 30.0, e.clients.iter().any(|c| c.sid == me.sid), CHROME);
         if !slim {
             let (used, total) = e.memory;
             let cpu = self.live.lock().unwrap().last().map_or(0.0, |p| p.cpu) * 100.0;
@@ -578,7 +610,7 @@ impl App {
 /// Who the details are about: avatar, name and what's under it, with the switch or button on the right.
 fn account_head(ui: &mut Ui, pic: Option<&egui::TextureHandle>, name: &str, who: &str, live: bool, right: impl FnOnce(&mut Ui)) {
     ui.horizontal(|ui| {
-        avatar(ui, pic, name, 52.0, live, CARD);
+        avatar(ui, pic, 52.0, live, CARD);
         ui.add_space(6.0);
         ui.vertical(|ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
@@ -612,13 +644,13 @@ fn limits_title(ui: &mut Ui) {
 
 /// The CPU settings of a Windows account or of one Roblox account.
 fn cpu_rows(ui: &mut Ui, a: &mut crate::config::Account) {
-    row(ui, Icon::Trend, "Priority", "Lower and Low make Roblox wait for the rest of your PC", |ui, id| {
+    row(ui, Icon::Trend, "Priority", "Lower and Low make Roblox wait for the rest of your PC.\nWith Max CPU: Priority only matters when the CPU is full, Max CPU always holds", |ui, id| {
         segmented(ui, id, &mut a.priority, &Priority::ALL.map(|p| (p, p.label())));
     });
-    row(ui, Icon::Chip, "Max CPU", "The most of your PC's CPU Roblox can use. Empty for no limit", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
-    switch_row(ui, Icon::Leaf, "Efficiency Mode", "Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
+    row(ui, Icon::Chip, "Max CPU", "Frees CPU: The most of your PC's CPU Roblox can use. Empty for no limit.\nWith FPS Cap: lower the FPS cap first. It saves CPU without making Roblox stutter", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
+    switch_row(ui, Icon::Leaf, "Efficiency Mode", "Frees CPU: Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
     if crate::system::windows_11() {
-        switch_row(ui, Icon::Gauge, "Fewer Wake-Ups", "Stops Roblox waking your CPU hundreds of times a second. Can make its FPS uneven, so try it on one macro alt first", &mut a.fewer_wakeups);
+        switch_row(ui, Icon::Gauge, "Fewer Wake-Ups", "Frees CPU: Stops Roblox waking your CPU hundreds of times a second. Can make its FPS uneven, so try it on one macro alt first", &mut a.fewer_wakeups);
     }
 }
 

@@ -78,7 +78,8 @@ pub fn windows(accounts: &[String]) -> Vec<Win> {
         // a Remote Desktop no account matches still shows, under its own title
         let kind = if rdp { Kind::Rdp(rdp_account(&t, accounts).unwrap_or_else(|| rdp_label(&t))) } else { Kind::Roblox };
         let link = Link::from(unsafe { GetPropW(HWND(hwnd as *mut _), crate::viewer::LINK) }.0 as usize);
-        Win { hwnd, pid, kind, outside: class(hwnd) == RDP_CLASS, minimized: unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() }, link }
+        let ours = class(hwnd) == "PotatoAlt";
+        Win { hwnd, pid, kind, outside: rdp && link.is_none(), ours, minimized: unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() }, link }
     }).collect()
 }
 
@@ -137,6 +138,15 @@ pub fn name_rdp_windows(accounts: &[String]) {
             }
         }
     }
+}
+
+/// Bring a viewer in a window of its own to the front. False: it's inside Potato.
+pub fn focus_own(hwnd: isize) -> bool {
+    let own = unsafe { GetPropW(HWND(hwnd as *mut _), crate::viewer::LINK) }.0.is_null();
+    if own {
+        focus(hwnd);
+    }
+    own
 }
 
 /// Bring a window to the front (restoring it if it's minimized).
