@@ -7,19 +7,18 @@
 <p align="center">A free Windows app that makes Roblox use less of your PC, so you can run more alts at once.</p>
 
 <p align="center">
-  <a href="https://github.com/birchir/potato/releases/latest"><img src="https://flat.badgen.net/github/release/birchir/Potato?color=D9A35B" alt="Latest release"></a>
-  <a href="https://github.com/birchir/potato/releases"><img src="https://flat.badgen.net/github/assets-dl/birchir/Potato?color=D9A35B&label=latest%20downloads" alt="Downloads of the latest version"></a>
-  <a href="https://github.com/birchir/potato/stargazers"><img src="https://flat.badgen.net/github/stars/birchir/Potato?color=D9A35B" alt="GitHub stars"></a>
-  <img src="https://flat.badgen.net/static/Windows/10%20%7C%2011/555" alt="Windows 10 and 11">
-  <a href="LICENSE"><img src="https://flat.badgen.net/static/license/MIT/555" alt="MIT license"></a>
+  <a href="https://github.com/birchir/potato/releases/latest"><img src="https://flat.badgen.net/github/release/birchir/Potato?labelColor=222&color=555" alt="Latest release"></a>
+  <a href="https://github.com/birchir/potato/releases"><img src="https://flat.badgen.net/github/assets-dl/birchir/Potato?labelColor=222&color=555&label=latest%20downloads" alt="Downloads of the latest version"></a>
+  <a href="https://github.com/birchir/potato/stargazers"><img src="https://flat.badgen.net/github/stars/birchir/Potato?labelColor=222&color=555" alt="GitHub stars"></a>
+  <img src="https://flat.badgen.net/static/Windows/10%20%7C%2011/555?labelColor=222" alt="Windows 10 and 11">
+  <a href="LICENSE"><img src="https://flat.badgen.net/static/license/MIT/555?labelColor=222" alt="MIT license"></a>
 </p>
 
 <p align="center">
   <a href="https://github.com/birchir/potato/releases/latest"><b>Download Potato.exe</b></a> ·
   <a href="#comparison">Comparison</a> ·
   <a href="#features">Features</a> ·
-  <a href="#is-it-safe">Is It Safe?</a> ·
-  <a href="https://youtu.be/60MhHW1o3L8">Watch The Trailer</a>
+  <a href="#is-it-safe">Is It Safe?</a>
 </p>
 
 <p align="center">
