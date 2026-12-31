@@ -58,7 +58,7 @@ One click on each tool's clean button with Bee Swarm Simulator open. All numbers
 | Process Lasso 19.2 | 1 | 3410 | 3982 | +572 | 2428 | 2378 | 2390 |
 | Process Lasso 19.2 | 2 | 3848 | 3768 | -80 | 2110 | 1964 | 1751 |
 
-What each tool uses itself, in the background with the game open, over 40 seconds:
+What each tool uses itself, in the background with the game open, over 40 seconds (RoALT is [below](#potato-and-roalt)):
 
 | Tool | CPU, % Of One Core | Its Own RAM |
 |---|---|---|
@@ -84,3 +84,19 @@ What each tool uses itself, in the background with the game open, over 40 second
 - **Different jobs.** Process Lasso is made for sharing out the CPU, not for freeing RAM. Its automatic RAM trimming is off by
   default and wasn't tested.
 - **Speed in the game.** Freed RAM comes back as the game needs it. Whether the game runs better wasn't measured.
+
+## Potato And RoALT
+
+What each app uses itself, minimized, with Bee Swarm Simulator in front. Each reading is an average over 25 seconds.
+
+| App | CPU, % Of One Core | All Its Memory | Of That, In RAM |
+|---|---|---|---|
+| Potato 1.13.1 | 0.9, 0.8 and 1.0 | 75 MB | 20 to 35 MB |
+| Potato 1.13.1, While It Freed Roblox's RAM | 3.8 | 75 MB | 20 MB |
+| RoALT 1.9.0 | 1.1 and 1.1 | 194 MB | 20 and 21 MB |
+
+- **The PC:** the same virtual machine as above, on a copy of its disk. RoALT was counted with the browser programs it runs its window in.
+- **CPU is a tie.** Potato frees Roblox's RAM every 5 minutes, and that brings its average up to about the same as RoALT's.
+- **RoALT had no accounts.** Adding one means giving it a Roblox login, so it had no game to look after. It may use more with one.
+- **Not tested:** RoALT's own RAM trimming, CPU limits and lower graphics, since they work on games it opened itself.
+- **Windows open:** left out. Without a graphics card, drawing a window takes a lot of CPU in any app.

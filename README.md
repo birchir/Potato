@@ -44,15 +44,16 @@ Closing the window minimizes it to the taskbar and Potato keeps working. Quit Po
 
 What each tool can do:
 
-| | Potato | [Nexus Instance Manager](https://github.com/Noksispacking/nexus-instance-manager) | [Process Lasso](https://bitsum.com/) | [Mem Reduct](https://github.com/henrypp/memreduct) |
-|---|---|---|---|---|
-| Plays Alts Inside Its Window | Yes | Yes | No | No |
-| Roblox Graphics And FPS Cap | Yes | Yes | No | No |
-| Frees RAM | Yes | No | Yes | Yes |
-| CPU Priority And Cores | Yes | No | Yes | No |
-| CPU Limit | Yes | No | Pro | No |
-| Works On Programs Other Than Roblox | Partly | No | Yes | Yes |
-| Price | Free | Free | Free, Pro Is Paid | Free |
+| | Potato | [Nexus Instance Manager](https://github.com/Noksispacking/nexus-instance-manager) | [RoALT](https://github.com/inspectsoftware/RoALT) | [Process Lasso](https://bitsum.com/) | [Mem Reduct](https://github.com/henrypp/memreduct) |
+|---|---|---|---|---|---|
+| Alts In Their Own Windows Logins | Yes | Yes | No | No | No |
+| Plays Alts Inside Its Window | Yes | Yes | No | No | No |
+| Saves Roblox Logins And Opens Them For You | No | No | Yes | No | No |
+| Roblox Graphics And FPS Cap | Yes | Yes | Yes | No | No |
+| Frees RAM | Yes | No | Roblox Only | Yes | Yes |
+| CPU Cores And Limits | Yes | No | Yes | Yes, Limits Are Pro | No |
+| Works On Programs Other Than Roblox | Partly | No | No | Yes | Yes |
+| Price | Free | Free | Free | Free, Pro Is Paid | Free |
 
 ### Running An Alt
 
@@ -66,6 +67,17 @@ What each tool can do:
 
 Both ran on the same virtual machine, in different sessions on the same day. It had **no graphics card**. Nexus is built to use one, so expect it to do better on a PC that has one. We haven't
 measured that yet.
+
+### Running In The Background
+
+What each app uses itself, minimized with Bee Swarm Simulator open:
+
+| | Potato 1.13.1 | RoALT 1.9.0 |
+|---|---|---|
+| Memory | **75 MB** | 194 MB |
+| CPU, % Of One Core | About 1% | About 1% |
+
+RoALT had no accounts added, so it wasn't looking after any game yet.
 
 ### Freeing RAM
 
