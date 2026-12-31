@@ -33,6 +33,6 @@ Never draws anything.
 | Fix Frozen Alts | RDPs | `cargo test --lib` (watch) |
 | Private servers | RDPs | `cargo test --lib` (config, rejoin), window test |
 | Set Up, Uninstall | RDPs, Settings | `cargo test --lib` (setup), window test; the changes only happen on Windows |
-| Public text names no other tool | everywhere | `cargo test --test areas` |
+| Other tools are named only in the README and benchmarks | everywhere | `cargo test --test areas` |
 | Every page draws and every control saves | all pages | `cargo test --test window -- --ignored` |
 | Updates itself | Settings | `cargo test --lib` (version) |

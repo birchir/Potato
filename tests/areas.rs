@@ -11,12 +11,13 @@ fn files(dir: &str) -> Vec<std::path::PathBuf> {
     fs::read_dir(dir).unwrap().map(|f| f.unwrap().path()).filter(|p| p.extension().is_some_and(|e| e == "rs")).collect()
 }
 
-/// Everything in the repo is public: Potato speaks for itself and names no other tool. (Folder and file names the code
-/// has to use, like a launcher's settings folder, are quoted and don't count.)
+/// Everything in the repo is public. Other tools are named only where they are compared, in README.md and
+/// docs/benchmarks.md; everywhere else Potato speaks for itself. (Folder and file names the code has to use, like a
+/// launcher's settings folder, are quoted and don't count.)
 #[test]
-fn no_other_tool_is_named() {
+fn other_tools_are_named_only_in_the_comparison() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let mut all = vec![root.join("README.md"), root.join("docs/areas.md"), root.join("Cargo.toml"), root.join("tests/window.rs")];
+    let mut all = vec![root.join("docs/areas.md"), root.join("docs/how-it-works.md"), root.join("Cargo.toml"), root.join("tests/window.rs")];
     all.extend(files("src").into_iter().chain(files("src/app")));
     // spelled in halves, so this file doesn't name them either
     let banned = [("ro", "alt"), ("mem ", "reduct"), ("process ", "lasso"), ("blox", "strap"), ("fish", "strap"), ("void", "strap"),
@@ -28,7 +29,7 @@ fn no_other_tool_is_named() {
                 let word = format!("{a}{b}");
                 let quoted = [format!("\"{word}\""), format!("\\{word}\\")].iter().any(|q| line.contains(q));
                 assert!(!line.split(|c: char| !c.is_alphanumeric() && c != ' ').any(|part| format!(" {part} ").contains(&format!(" {word} "))) || quoted,
-                    "{}:{} names another tool. Say what Potato does instead.", file.display(), n + 1);
+                    "{}:{} names another tool. Comparisons go in README.md and docs/benchmarks.md.", file.display(), n + 1);
             }
         }
     }
