@@ -997,7 +997,8 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
     });
 }
 
-#[cfg(test)]
+// Alt1 only exists in the demo, and on Windows this would use the PC's real users
+#[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
 
