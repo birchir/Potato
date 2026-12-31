@@ -147,7 +147,7 @@ pub fn relaunch_as_admin() -> bool {
     r.0 as usize > 32
 }
 
-/// Rights an admin has but has to switch on: reaching other users' processes, and emptying the standby list.
+/// Rights an admin has but has to switch on: reaching other users' processes, and freeing the PC's RAM.
 pub fn enable_privileges() {
     unsafe {
         let mut token = HANDLE::default();
@@ -192,7 +192,8 @@ pub fn trim_rdps(exes: &[&str]) {
     }
 }
 
-fn pids_of(exes: &[&str]) -> Vec<u32> {
+/// Every running process with one of these exe names, in any session. One look at the PC's programs, however many names.
+pub fn pids_of(exes: &[&str]) -> Vec<u32> {
     all_processes().into_iter().filter(|(_, name)| exes.iter().any(|x| name.eq_ignore_ascii_case(x))).map(|(pid, _)| pid).collect()
 }
 
@@ -514,12 +515,51 @@ pub fn current_session() -> u32 {
     s
 }
 
-/// Empty Windows' standby list (cached memory nothing uses right now). Needs admin.
-pub fn clean_standby() -> bool {
-    const SYSTEM_MEMORY_LIST_INFORMATION: i32 = 80;
-    const MEMORY_PURGE_STANDBY_LIST: u32 = 4;
-    let cmd = MEMORY_PURGE_STANDBY_LIST;
-    unsafe { NtSetSystemInformation(SYSTEM_MEMORY_LIST_INFORMATION, &cmd as *const u32 as *const c_void, 4) >= 0 }
+/// Free the RAM of every program and of Windows itself. Needs admin. True when the programs' part worked; Windows
+/// versions that lack one of the smaller steps skip it.
+pub fn clean_ram() -> bool {
+    const MEMORY_LIST: i32 = 80;
+    const EMPTY_WORKING_SETS: u32 = 2;
+    // only the least useful cached files: dropping the whole list makes the PC stutter while it reads them again
+    const PURGE_LOW_PRIORITY_STANDBY: u32 = 5;
+    const FILE_CACHE: i32 = 81;
+    const COMBINE_MEMORY: i32 = 130;
+    const REGISTRY_CACHE: i32 = 155;
+    #[repr(C)]
+    #[derive(Default)]
+    struct FileCache {
+        current: usize,
+        peak: usize,
+        faults: u32,
+        minimum: usize,
+        maximum: usize,
+        current_with_transition: usize,
+        peak_with_transition: usize,
+        repurposed: u32,
+        flags: u32,
+    }
+    #[repr(C)]
+    #[derive(Default)]
+    struct Combine {
+        handle: usize,
+        pages: usize,
+        flags: u32,
+    }
+    fn set<T>(class: i32, value: &T) -> bool {
+        unsafe { NtSetSystemInformation(class, value as *const T as *const c_void, size_of::<T>() as u32) >= 0 }
+    }
+    let ok = set(MEMORY_LIST, &EMPTY_WORKING_SETS);
+    set(FILE_CACHE, &FileCache { minimum: usize::MAX, maximum: usize::MAX, ..Default::default() });   // both at MAX: empty it now
+    // write files still waiting in RAM to their drives; by itself, a slow drive would hold up the window
+    std::thread::spawn(|| for drive in 'C'..='Z' {
+        if let Ok(volume) = std::fs::OpenOptions::new().write(true).open(format!(r"\\.\{drive}:")) {
+            let _ = volume.sync_all();
+        }
+    });
+    set(MEMORY_LIST, &PURGE_LOW_PRIORITY_STANDBY);
+    unsafe { NtSetSystemInformation(REGISTRY_CACHE, std::ptr::null(), 0) };
+    set(COMBINE_MEMORY, &Combine::default());
+    ok
 }
 
 /// A Windows notification from Potato's tray icon (Windows shows tray balloons as toasts).

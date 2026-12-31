@@ -25,6 +25,8 @@ Software\Policies\Microsoft\Windows\Explorer|DisableSearchBoxSuggestions|1
 Software\Microsoft\Windows\CurrentVersion\GameDVR|AppCaptureEnabled|0
 System\GameConfigStore|GameDVR_Enabled|0
 Software\Microsoft\Windows\CurrentVersion\ContentDeliveryManager|SilentInstalledAppsEnabled|0
+Software\Microsoft\Windows\CurrentVersion\Themes\Personalize|EnableTransparency|0
+Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced|TaskbarAnimations|0
 Software\Policies\Microsoft\Edge|StartupBoostEnabled|0
 Software\Policies\Microsoft\Edge|BackgroundModeEnabled|0
 Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run|OneDrive|startup-off

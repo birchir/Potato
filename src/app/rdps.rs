@@ -47,6 +47,20 @@ impl App {
         }
     }
 
+    /// Bring alts open in Windows' own Remote Desktop into Potato. They stay signed in with everything running.
+    pub(super) fn move_in(&mut self, e: &mut Engine, alts: Vec<(String, u32)>) {
+        for (name, pid) in alts {
+            // without a saved password Potato couldn't open it again, so its window is left alone
+            if crate::system::read_rdp_login(&crate::rdp::address(&name)).is_none_or(|(_, pass)| pass.is_empty()) {
+                e.note = format!("Potato doesn't have {name}'s password. Type it under New Alt on the RDPs page first");
+                continue;
+            }
+            if crate::system::close(pid) && let Err(m) = crate::rdp::open(&name, e.config.rdp_size(&name)) {
+                e.note = m;
+            }
+        }
+    }
+
     /// RDP alts: how many this PC can run, Multiple RDPs, each alt, and adding new ones.
     pub(super) fn rdp_page(&mut self, ui: &mut Ui, e: &mut Engine) {
         let r = e.rdp.lock().unwrap().clone();
@@ -223,6 +237,18 @@ impl App {
                 if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Lowers Performance: Every RDP uses more CPU. Windows caps them at 30 FPS, and 60 looks smoother. Restart the PC to use it", &mut fps) {
                     change = Some((crate::rdp::Setting::Fps60, fps.then_some(15)));
                 }
+                let mut gpu = r.gpu;
+                if switch_row(ui, Icon::Gauge, "Use The Graphics Card In RDPs", "Lets Roblox in your alts draw on your graphics card. Try it with one alt first, and turn it off if alts crash or show glitches. Restart the PC to use it", &mut gpu) {
+                    change = Some((crate::rdp::Setting::Gpu, gpu.then_some(1)));
+                }
+                let mut old = r.old_driver;
+                if switch_row(ui, Icon::Wrench, "Use The Older RDP Display Driver", "Can fix RDPs that crash or freeze with 3 or more open. Leave it off if yours are fine. Restart the PC to use it", &mut old) {
+                    change = Some((crate::rdp::Setting::OldDriver, old.then_some(0)));
+                }
+                let mut keep = r.keep_minimized;
+                if switch_row(ui, Icon::Window, "Keep Minimized RDPs Running", "Only for RDPs opened outside Potato: macros keep working while minimized, even though the taskbar preview looks frozen. Open them again to use it", &mut keep) {
+                    change = Some((crate::rdp::Setting::KeepMinimized, keep.then_some(2)));
+                }
                 row(ui, Icon::Picture, "Picture Quality", "How sharp your RDPs look. Barely changes CPU use", |ui, id| {
                     let mut q = r.quality;
                     let options = [(None, "Windows Default".to_string()), (Some(4), "Low".into()), (Some(3), "Medium".into()), (Some(2), "High".into()), (Some(1), "Lossless".into())];
@@ -252,7 +278,9 @@ impl App {
         }
         if let Some((setting, value)) = change {
             let alts = r.accounts.clone();
-            engine::refresh_rdp(e.rdp.clone(), Some("setting"), move || crate::rdp::set(setting, value, &alts));
+            use crate::rdp::Setting::{Fps60, Gpu, OldDriver};
+            let busy = if matches!(setting, Fps60 | Gpu | OldDriver) { "driver" } else { "setting" };
+            engine::refresh_rdp(e.rdp.clone(), Some(busy), move || crate::rdp::set(setting, value, &alts));
         }
         if expire {
             engine::refresh_rdp(e.rdp.clone(), Some("expire"), crate::rdp::never_expire);

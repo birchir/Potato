@@ -80,7 +80,7 @@ pub fn clients() -> Vec<Client> {
     out
 }
 
-pub fn pids_named(_: &str) -> Vec<u32> {
+pub fn pids_of(_: &[&str]) -> Vec<u32> {
     Vec::new()
 }
 
@@ -164,7 +164,7 @@ pub fn run(_: &str, _: &[&str]) -> bool {
     true
 }
 
-pub fn clean_standby() -> bool {
+pub fn clean_ram() -> bool {
     true
 }
 
@@ -183,11 +183,11 @@ pub fn memory() -> (u64, u64) {
 }
 
 pub fn powershell(_: &str, _: &[(&str, &str)]) -> Result<String, String> {
-    Ok("WINDOWS=22H2, build 19045.6466\nSERVICE=Running\nPORT=3389\nLISTENING=True\nTCPONLY=True\nFPS60=False\nHIDEALTS=False\nQUALITY=4\nCOMPRESSION=\nSERVICEDLL=%SystemRoot%\\System32\\termsrv.dll\nAlt1\nAlt2".into())
+    Ok("WINDOWS=22H2, build 19045.6466\nSERVICE=Running\nPORT=3389\nLISTENING=True\nTCPONLY=True\nFPS60=False\nGPU=False\nOLDDRIVER=False\nKEEPMIN=False\nHIDEALTS=False\nQUALITY=4\nCOMPRESSION=\nSERVICEDLL=%SystemRoot%\\System32\\termsrv.dll\nAlt1\nAlt2".into())
 }
 
 pub fn read_rdp_login(_: &str) -> Option<(String, String)> {
-    None
+    Some(("Alt1".into(), "demo".into()))
 }
 
 pub fn save_rdp_login(_: &str, _: &str, _: &str) -> bool {

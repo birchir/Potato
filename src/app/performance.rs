@@ -93,7 +93,7 @@ impl App {
         card(ui, "RAM", "", |ui| {
             let list = [0, 1, 2, 5, 10, 15, 30].map(|n| (n, off_or(n, &|n| format!("Every {n} Min"))));
             row(ui, Icon::Broom, "Free Roblox RAM", &trim_note, |ui, id| { dropdown(ui, "trim", id, &mut c.trim_minutes, &list); });
-            row(ui, Icon::Ram, "Free PC RAM When It's This Full", "Clears files Windows keeps in RAM just in case. Empty for never", |ui, id| {
+            row(ui, Icon::Ram, "Free PC RAM When It's This Full", "Frees RAM every program isn't using. Empty for never", |ui, id| {
                 ui.label(RichText::new("%").color(FAINT));
                 let mut text = if c.clean_above == 0 { String::new() } else { c.clean_above.to_string() };
                 if ui.add(egui::TextEdit::singleline(&mut text).desired_width(72.0).hint_text("Never").align(egui::Align2::CENTER_CENTER)).labelled_by(id).changed() {
@@ -125,9 +125,9 @@ impl App {
                 }
             });
         });
-        card(ui, "Limit Roblox", &format!("Leaves more for the rest of your PC. This PC has {cores} CPU cores"), |ui| {
+        card(ui, "Limit Roblox", &format!("Leaves more for the rest of your PC. This PC has {} cores, {cores} threads", e.physical_cores), |ui| {
             let list: Vec<(u32, String)> = [0, 1, 2, 3, 4, 6, 8].into_iter().filter(|n| *n <= cores).map(|n| (n, off_or(n, &|n| format!("{n} Each")))).collect();
-            row(ui, Icon::Chip, "Cores For Each Roblox", "Each Roblox can only use this many cores. Good with lots of Robloxes open, bad with one", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
+            row(ui, Icon::Chip, "Cores For Each Roblox", "Counted in threads: on most PCs 2 are one real core. Each Roblox gets its own. Good with lots of Robloxes open, bad with one", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
             let list: Vec<(u32, String)> = [0, 2, 3].into_iter().filter(|n| *n < cores).map(|n| (n, off_or(n, &|n| format!("Last {n} Cores")))).collect();
             row(ui, Icon::Desktop, "Cores For RDPs And Macros", "Roblox can't use these cores. They're kept for RDPs and AutoHotkey",
                 |ui, id| { dropdown(ui, "helper-cores", id, &mut c.helper_cores, &list); });

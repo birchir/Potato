@@ -56,12 +56,13 @@ What each tool can do:
 
 ### Running An Alt
 
-The CPU it takes to run one alt. 100% is one CPU core, and lower is better.
+The CPU it takes to run one alt. 100% is one CPU core, and lower is better. Hidden and the preview were measured on Potato
+1.12.1, Being Played on 1.11.1. A later session read higher for Being Played: see the [full results](docs/benchmarks.md).
 
-| The Alt Is | Potato 1.11.1 | Nexus 0.1.0 Beta 2 |
+| The Alt Is | Potato | Nexus 0.1.0 Beta 2 |
 |---|---|---|
-| Hidden | **7%** | 18% |
-| Shown As A Small Preview | 24% | **12%** |
+| Hidden | **3%** | 18% |
+| Shown As A Small Preview | **4%** | 12% |
 | Being Played | **31%** | 83% |
 
 This PC had **no graphics card**. Nexus is built to use one, so expect it to do better on a PC that has one. We haven't
@@ -71,15 +72,13 @@ measured that yet.
 
 One click with Bee Swarm Simulator open, on a PC with 8 GB. Each tool was tested twice.
 
-| | Potato 1.11.1 | Mem Reduct 3.5.2 | Process Lasso 19.2 |
+| | Potato 1.12.1 | Mem Reduct 3.5.2 | Process Lasso 19.2 |
 |---|---|---|---|
-| More Free RAM A Minute Later | 1.0 and 1.0 GB | **1.8 and 1.2 GB** | 0.6 and -0.1 GB |
-| Roblox's RAM A Minute Later | 0.7 and 0.8 GB | 0.7 and 0.7 GB | 2.4 and 1.8 GB |
-| CPU The Tool Uses In The Background | 2.2% | **Under 0.1%** | 4.8% |
-| RAM The Tool Uses | 77 MB | **3 MB** | 18 MB |
+| More Free RAM A Minute Later | **1.8 and 1.5 GB** | 1.0 and 1.1 GB | 0.6 and -0.1 GB |
 
-Mem Reduct cleans every program, so it frees more. Potato only cleans Roblox and Windows' file cache. Process Lasso leaves
-busy programs like the game alone on purpose; its main job is sharing out the CPU, which this doesn't test.
+Potato and Mem Reduct now clean the same things, and the first clean after a restart always frees more, so treat them as about
+equal. Process Lasso leaves busy programs like the game alone on purpose. Its main job is sharing out the CPU, which this
+doesn't test. What each tool uses in the background is in the full results.
 
 Measured on 2026-12-31 on a Windows 10 virtual machine. [How it was measured, and every reading](docs/benchmarks.md).
 
@@ -91,7 +90,7 @@ Measured on 2026-12-31 on a Windows 10 virtual machine. [How it was measured, an
 |---|---|
 | **Lowest graphics and an FPS cap** | Uses Roblox's own Graphics Quality and Maximum Frame Rate settings, per account, and puts them back every time Roblox rewrites them. Some macros set their own FPS each time they open Roblox, so set it there too. |
 | **Even Lower Graphics** | Every Fast Flag Roblox still accepts that lowers quality: lowest textures, no grass, blockier shapes, a gray sky and frozen lighting. |
-| **Free RAM** | Moves RAM Roblox isn't using out of the way, on a timer or a click, and clears the files Windows keeps in RAM when it gets full. |
+| **Free RAM** | Moves RAM Roblox isn't using out of the way, on a timer or a click, and does the same for every program when the PC gets full. |
 | **CPU control** | Priority, a hard CPU limit per client, its own CPU cores and Windows 11 Efficiency Mode. On Windows 11, Fewer Wake-Ups stops Roblox waking your CPU hundreds of times a second. RDPs and AutoHotkey can get their own cores, away from Roblox. |
 | **Restart into the same server** | Closes clients and reopens each one in the server it was in, public or private. On a click, every few hours, or when a client grows past a memory limit you set. |
 | **Clean up after outages** | One Client Only closes the older copy when a second Roblox opens on the same account. Rejoin After A Crash reopens a client that closed by itself. |
@@ -102,7 +101,7 @@ Measured on 2026-12-31 on a Windows 10 virtual machine. [How it was measured, an
 | | |
 |---|---|
 | **Play alts inside Potato** | The Overview shows every alt live. Click one and it fills the window, ready to play, and one click switches to the next. An alt you can't see only sends a picture every 5 seconds, while everything in it keeps running at full speed. |
-| **RDP alts** | Allow Multiple RDPs, so all your alts can be signed in at once. It uses [TermWrap](https://github.com/llccd/TermWrap) (MIT), downloaded from its GitHub release and checked against a fixed SHA-256, so Windows updates don't undo it. Potato makes new alt accounts, opens each one with no password box, and puts a shortcut for each on your desktop, at 1366x768, 1800x768 or 1920x1080. Alts' passwords never expire, so they can't get locked out. Lag And Picture has TCP instead of UDP, 60 FPS, picture quality, compression and hiding alts from the sign-in screen, and there are repairs for alts that won't connect. |
+| **RDP alts** | Allow Multiple RDPs, so all your alts can be signed in at once. It uses [TermWrap](https://github.com/llccd/TermWrap) (MIT), downloaded from its GitHub release and checked against a fixed SHA-256, so Windows updates don't undo it. Potato makes new alt accounts, opens each one with no password box, and puts a shortcut for each on your desktop, at 1366x768, 1800x768 or 1920x1080. Alts' passwords never expire, so they can't get locked out. Lag And Picture has TCP instead of UDP, 60 FPS, letting alts use your graphics card, an older display driver for RDPs that crash with 3 or more open, keeping minimized RDPs from outside Potato running, picture quality, compression and hiding alts from the sign-in screen, and there are repairs for alts that won't connect. |
 | **Set Up** | Step by step from a new PC to alts signed in to Roblox: how many this PC can run, a restore point, the alts, and Roblox installed in each one. You sign in on Roblox's own screen. |
 | **Fix Frozen Alts** | Notices when an alt stops responding, connects it again, and restarts it if that doesn't help. An alt whose screen is just standing still is left alone. |
 | **Private servers** | Save private server links under a name, pick one for each alt, and send it there with one click. |
@@ -112,7 +111,7 @@ Measured on 2026-12-31 on a Windows 10 virtual machine. [How it was measured, an
 | | |
 |---|---|
 | **Overview** | What Roblox uses of the PC's CPU and RAM, graphed, with every client's game, avatar, RAM and CPU. |
-| **Optimize** | One Optimize Now button turns on freeing Roblox's RAM every 5 minutes, Windows' High Performance plan, Smoother RDPs (Windows' Remote Desktop picture and connection settings for laggy alts), Lighter RDPs and Fast Startup off. Lighter RDPs turns off OneDrive, Phone Link, background apps and game recording in your alts and frees the RAM Windows holds in them. It never changes your own login, and turning it off puts every setting back. Each one has its own switch to turn it back off. CPU boost off and separate CPU cores for RDPs are listed apart under Optional, and Optimize Now leaves them alone. A setting that lets your PC run less or use more CPU is marked Lowers Performance. |
+| **Optimize** | One Optimize Now button turns on freeing Roblox's RAM every 5 minutes, Windows' High Performance plan, Smoother RDPs (Windows' Remote Desktop picture and connection settings for laggy alts), Lighter RDPs and Fast Startup off. Lighter RDPs turns off OneDrive, Phone Link, background apps, game recording and see-through effects in your alts and frees the RAM Windows holds in them. It never changes your own login, and turning it off puts every setting back. Each one has its own switch to turn it back off. CPU boost off and separate CPU cores for RDPs are listed apart under Optional, and Optimize Now leaves them alone. A setting that lets your PC run less or use more CPU is marked Lowers Performance. |
 | **Stop Windows Updates** | Stops Windows updating and restarting by itself, so an update can't undo alts signing in together, and keeps it stopped. The Microsoft Store can't install or update apps until you undo it. |
 | **Upload cap and timer** | Limits how fast Roblox uploads on a slow connection, and turns the PC off at a time you pick. |
 | **Discord reports** | Posts each account's RAM, CPU, uptime, freezes and restarts to a Discord webhook, with a screenshot of each RDP's Roblox. |

@@ -78,7 +78,7 @@ pub fn windows(accounts: &[String]) -> Vec<Win> {
         // a Remote Desktop no account matches still shows, under its own title
         let kind = if rdp { Kind::Rdp(rdp_account(&t, accounts).unwrap_or_else(|| rdp_label(&t))) } else { Kind::Roblox };
         let link = Link::from(unsafe { GetPropW(HWND(hwnd as *mut _), crate::viewer::LINK) }.0 as usize);
-        Win { hwnd, pid, kind, minimized: unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() }, link }
+        Win { hwnd, pid, kind, outside: class(hwnd) == RDP_CLASS, minimized: unsafe { IsIconic(HWND(hwnd as *mut _)).as_bool() }, link }
     }).collect()
 }
 

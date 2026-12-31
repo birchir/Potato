@@ -205,8 +205,15 @@ impl Engine {
         let engine = Arc::new(Mutex::new(Engine::new()));
         let e = engine.clone();
         std::thread::spawn(move || loop {
-            e.lock().unwrap().tick();
-            on_change();
+            let new = {
+                let mut e = e.lock().unwrap();
+                let before = e.last_tick;
+                e.tick();
+                e.last_tick != before
+            };
+            if new {   // drawing the window again is the dearest thing Potato does
+                on_change();
+            }
             std::thread::sleep(Duration::from_millis(500));
         });
         std::thread::spawn(crate::setup::point_first);
@@ -393,7 +400,10 @@ impl Engine {
         let pids: HashSet<u32> = self.clients.iter().map(|c| c.pid).collect();
         self.cpu_set.retain(|pid, _| pids.contains(pid));
         // Remote Desktop windows and AutoHotkey macros on the cores Roblox doesn't use (the guide's core affinity)
-        let helpers: Vec<u32> = HELPER_EXES.iter().flat_map(|exe| system::pids_named(exe)).chain(crate::preview::viewer_pids()).collect();
+        // only looked for while a setting needs them: listing every program on the PC is most of what Potato itself costs
+        let helpers: Vec<u32> = if helper_mask == 0 && self.helper_set.is_empty() { Vec::new() } else {
+            system::pids_of(&HELPER_EXES).into_iter().chain(crate::preview::viewer_pids()).collect()
+        };
         for &pid in &helpers {
             let want = (helper_mask != 0).then_some(helper_mask);
             if self.helper_set.get(&pid).copied().unwrap_or(None) != want
@@ -401,13 +411,15 @@ impl Engine {
                 self.helper_set.insert(pid, want);
             }
         }
-        self.helper_set.retain(|pid, _| helpers.contains(pid));
+        self.helper_set.retain(|pid, set| set.is_some() && helpers.contains(pid));
         // hard CPU caps: a job per capped client or Remote Desktop window; a lifted cap goes back to 100%
         let mut caps: Vec<(u32, u32)> = self.clients.iter().map(|c| {
             let a = self.account_of(c);
             (c.pid, if a.on { a.cpu_limit } else { 0 })
         }).collect();
-        caps.extend(system::pids_named("mstsc.exe").into_iter().chain(crate::preview::viewer_pids()).map(|pid| (pid, self.config.rdp_cpu_limit)));
+        if self.config.rdp_cpu_limit > 0 || !self.jobs.is_empty() {
+            caps.extend(system::pids_of(&["mstsc.exe"]).into_iter().chain(crate::preview::viewer_pids()).map(|pid| (pid, self.config.rdp_cpu_limit)));
+        }
         let pids: HashSet<u32> = caps.iter().map(|c| c.0).collect();
         for &(pid, want) in &caps {
             let had = self.jobs.get(&pid).map_or(0, |j| j.0);
@@ -716,7 +728,7 @@ impl Engine {
     pub fn clean(&mut self, say: bool) {
         self.last_clean = Instant::now();
         let before = system::memory().0;
-        let ok = system::clean_standby();
+        let ok = system::clean_ram();
         self.trim_clients();
         self.memory = system::memory();
         let freed = before.saturating_sub(self.memory.0);
@@ -963,6 +975,7 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
                 "add" => "Alt Ready: Click Open",
                 "restart" => "Restarted The RDP Service",
                 "remove" => "Removed The Alt",
+                "driver" => "Changed. Restart The PC To Use It",
                 "setting" => "Changed. Reconnect Your RDPs To Use It",
                 "light" => "Your RDPs Are Lighter. Sign Each Alt Out And In For All Of It",
                 "heavy" => "Lighter RDPs Is Off",

@@ -350,7 +350,8 @@ impl View {
         // process is there: one the user closed says nothing about the alt
         let said = std::fs::read_to_string(answer_file(&self.name)).unwrap_or_default();
         let (pid, last) = said.trim().split_once(' ').unwrap_or((said.trim(), ""));
-        let helper = pid.parse().is_ok_and(|p| crate::system::pids_starting("potato").contains(&p));
+        // listing every program is too much to do each second for an alt that's fine
+        let helper = quiet > Duration::from_secs(10) && pid.parse().is_ok_and(|p| crate::system::pids_starting("potato").contains(&p));
         let answered = !self.asked.is_empty() && last == self.asked;
         if quiet < Duration::from_secs(2) {
             self.tries = 0;

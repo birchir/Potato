@@ -2,10 +2,14 @@
 
 pub use crate::preview_shared::*;
 
+/// The first alt is open in Windows' own Remote Desktop (tests/window.rs turns it on).
+pub static OUTSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 pub fn windows(accounts: &[String]) -> Vec<Win> {
+    let outside = |i| i == 0 && OUTSIDE.load(std::sync::atomic::Ordering::Relaxed);
     let mut out: Vec<Win> = accounts.iter().take(2).enumerate()
-        .map(|(i, n)| Win { hwnd: 10 + i as isize, pid: 2000 + i as u32, kind: Kind::Rdp(n.clone()), minimized: false, link: Some(crate::stage::Link::On) }).collect();
-    out.push(Win { hwnd: 99, pid: 1001, kind: Kind::Roblox, minimized: false, link: None });
+        .map(|(i, n)| Win { hwnd: 10 + i as isize, pid: 2000 + i as u32, kind: Kind::Rdp(n.clone()), minimized: false, outside: outside(i), link: (!outside(i)).then_some(crate::stage::Link::On) }).collect();
+    out.push(Win { hwnd: 99, pid: 1001, kind: Kind::Roblox, minimized: false, outside: false, link: None });
     out
 }
 

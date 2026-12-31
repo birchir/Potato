@@ -45,8 +45,9 @@ impl Relay {
             let Ok(windows) = TcpStream::connect(to) else { return };
             let _ = (alt.set_nodelay(true), windows.set_nodelay(true));
             let (Ok(mut up_from), Ok(mut up_to)) = (alt.try_clone(), windows.try_clone()) else { return };
+            let up = r.clone();
             std::thread::spawn(move || {
-                let _ = io::copy(&mut up_from, &mut up_to);
+                let _ = up.answers(&mut up_from, &mut up_to);
                 let _ = up_to.shutdown(Shutdown::Both);
             });
             let _ = r.pictures(&windows, &alt);
@@ -71,18 +72,38 @@ impl Relay {
         self.started.elapsed().saturating_sub(Duration::from_millis(self.heard.load(Ordering::Relaxed)))
     }
 
+    /// Waits out the time between two pictures, `most` at the longest. False: nothing is held back right now.
+    fn hold(&self, most: Duration) -> bool {
+        let every = self.every.lock().unwrap();
+        let held = !every.is_zero() && Instant::now() >= *self.signing_in.lock().unwrap();
+        if held {
+            let was = *every;   // a change (someone clicked the alt) ends the wait at once
+            drop(self.changed.wait_timeout_while(every, was.min(most), |e| *e == was).unwrap());
+        }
+        held
+    }
+
+    /// What the alt's window sends back. Windows only draws the next picture once it hears the last one arrived, so
+    /// these go one at a time while the picture is held back: let through together, each one is another picture drawn.
+    fn answers(&self, from: &mut TcpStream, to: &mut TcpStream) -> io::Result<()> {
+        let mut buf = vec![0; 128 * 1024];
+        loop {
+            from.read_exact(&mut buf[..HEAD])?;
+            let Some(size) = size(&buf[..HEAD]) else {
+                to.write_all(&buf[..HEAD])?;   // not a kind of message this knows: nothing is held
+                return io::copy(from, to).map(|_| ());
+            };
+            from.read_exact(&mut buf[HEAD..size])?;
+            to.write_all(&buf[..size])?;
+            self.hold(HIDDEN);
+        }
+    }
+
     fn pictures(&self, mut from: &TcpStream, mut to: &TcpStream) -> io::Result<()> {
         let mut buf = vec![0; 64 * 1024];
         let mut messages = Messages::default();
         loop {
-            let every = self.every.lock().unwrap();
-            let held = !every.is_zero() && Instant::now() >= *self.signing_in.lock().unwrap();
-            if held {
-                let wait = *every;   // a change (someone clicked the alt) ends the wait at once
-                drop(self.changed.wait_timeout_while(every, wait, |e| *e == wait).unwrap());
-            } else {
-                drop(every);
-            }
+            let held = self.hold(Duration::MAX);
             from.set_read_timeout(Some(if held { PAUSE } else { Duration::from_secs(1) }))?;
             let began = Instant::now();
             loop {
@@ -111,6 +132,18 @@ impl Relay {
 /// and then something a little smaller or 53, the helper's dot 164, a clock tick over 1200.
 const MARGIN: usize = 25;
 
+/// How much of a message says how long it is.
+const HEAD: usize = 5;
+
+/// How long the message starting with `h` is. None: not a kind this knows.
+fn size(h: &[u8]) -> Option<usize> {
+    match h[0] {
+        0x14..=0x17 => Some(u16::from_be_bytes([h[3], h[4]]) as usize + HEAD),   // TLS
+        0x03 => Some(u16::from_be_bytes([h[2], h[3]]) as usize).filter(|n| *n >= HEAD),   // the hello before it
+        _ => None,
+    }
+}
+
 /// Tells pictures from Windows' heartbeat: a still alt sends one every second or two, about the smallest message there is. It's all encrypted, but how long each message is can be read.
 #[derive(Default)]
 struct Messages {
@@ -133,20 +166,15 @@ impl Messages {
             }
             self.head.push(bytes[0]);
             bytes = &bytes[1..];
-            if self.head.len() < 5 {
+            if self.head.len() < HEAD {
                 continue;
             }
             let h = std::mem::take(&mut self.head);
-            let size = match h[0] {
-                0x14..=0x17 => u16::from_be_bytes([h[3], h[4]]) as usize + 5,   // TLS
-                0x03 => u16::from_be_bytes([h[2], h[3]]) as usize,   // the hello before it
-                _ => 0,
-            };
-            if size < 5 {
+            let Some(size) = size(&h) else {
                 self.lost = true;
                 return true;
-            }
-            self.left = size - 5;
+            };
+            self.left = size - HEAD;
             if signed_in {
                 found |= self.least.is_some_and(|l| size > l + MARGIN);
                 self.least = Some(self.least.map_or(size, |l| l.min(size)));
@@ -192,8 +220,8 @@ mod tests {
     #[test]
     fn passes_both_ways_and_ends_with_either_side() {
         let (relay, alt, windows) = pair();
-        (&alt).write_all(b"hello").unwrap();
-        took(&windows, 5);
+        (&alt).write_all(b"hello, not a message it knows").unwrap();
+        took(&windows, 29);
         (&windows).write_all(&[7; 300_000]).unwrap();
         took(&alt, 300_000);
         assert_eq!(relay.bytes.load(Ordering::Relaxed), 300_000);
@@ -212,9 +240,17 @@ mod tests {
         alt.set_read_timeout(Some(Duration::from_millis(400))).unwrap();
         assert!((&alt).read(&mut [0; 8]).is_err(), "nobody is watching");
         alt.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
-        (&alt).write_all(b"key").unwrap();
-        assert!(took(&windows, 3) < Duration::from_millis(300), "what the alt sends is never held");
+        relay.set(PREVIEW);
+        let answer = [0x17, 3, 3, 0, 1, 9];
+        (&alt).write_all(&answer.repeat(12)).unwrap();
+        assert!(took(&windows, 6) < Duration::from_millis(300), "the first answer goes straight through");
+        windows.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        assert!((&windows).read(&mut [0; 8]).is_err(), "the next one waits");
+        windows.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let two = took(&windows, 12);
+        assert!(two > PREVIEW / 2 && two < PREVIEW * 3, "one at a time: {two:?}");
         relay.set(Duration::ZERO);
         assert!(took(&alt, 5) < Duration::from_millis(300), "a click brings the picture at once");
+        assert!(took(&windows, 54) < Duration::from_millis(300), "and everything the alt still had to say");
     }
 }

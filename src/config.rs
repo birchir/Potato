@@ -161,6 +161,8 @@ pub struct Config {
     pub light_rdps: bool,
     /// alts open in Windows' own Remote Desktop windows instead of inside Potato
     pub own_windows: bool,
+    /// the Overview shows no live pictures, so alts count as hidden there too
+    pub hide_previews: bool,
     /// an alt that stops answering is connected again, then restarted (watch.rs)
     pub fix_frozen: bool,
     /// saved private servers: a name and the link Roblox gave for it
@@ -194,7 +196,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(), rdp_full: Vec::new(), light_rdps: false,
-            own_windows: false, fix_frozen: true, servers: Vec::new(), server_of: BTreeMap::new(),
+            own_windows: false, hide_previews: false, fix_frozen: true, servers: Vec::new(), server_of: BTreeMap::new(),
             shutdown_at: String::new(), notify: true, discord: Discord { webhook: String::new(), screenshots: true },
         }
     }
@@ -264,7 +266,7 @@ impl Config {
         serde_json::to_string_pretty(&json!({
             "accounts": accounts, "coresPerClient": self.cores_per_client, "helperCores": self.helper_cores, "trimMinutes": self.trim_minutes, "cleanAbove": self.clean_above,
             "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "rdpFull": self.rdp_full, "lightRdps": self.light_rdps, "shutdownAt": self.shutdown_at, "notify": self.notify,
-            "ownWindows": self.own_windows, "fixFrozen": self.fix_frozen, "serverOf": self.server_of,
+            "ownWindows": self.own_windows, "hidePreviews": self.hide_previews, "fixFrozen": self.fix_frozen, "serverOf": self.server_of,
             "servers": self.servers.iter().map(|(name, link)| json!({ "name": name, "link": link })).collect::<Vec<_>>(),
             "discord": { "webhook": self.discord.webhook, "screenshots": self.discord.screenshots },
         }))
@@ -316,6 +318,7 @@ impl Config {
             rdp_full: names(&v["rdpFull"]),
             light_rdps: v["lightRdps"].as_bool().unwrap_or(d.light_rdps),
             own_windows: v["ownWindows"].as_bool().unwrap_or(d.own_windows),
+            hide_previews: v["hidePreviews"].as_bool().unwrap_or(d.hide_previews),
             fix_frozen: v["fixFrozen"].as_bool().unwrap_or(d.fix_frozen),
             servers: v["servers"].as_array().into_iter().flatten().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["link"].as_str()?.to_string())))
                 .filter(|(_, link)| crate::rejoin::from_link(link).is_some()).collect(),
@@ -517,7 +520,9 @@ mod tests {
         assert!(c.save_server(" Farm ", "https://www.roblox.com/share?code=a1&type=Server"));
         assert!(c.save_server("Farm", "https://www.roblox.com/share?code=b2&type=Server"), "the same name again changes its link");
         c.server_of.insert("Alt1".into(), "Farm".into());
+        c.hide_previews = true;
         let mut c = Config::from_json(&c.to_json());
+        assert!(c.hide_previews);
         assert_eq!(c.servers.len(), 1);
         assert_eq!(c.server("Alt1"), Some(crate::rejoin::Server::Shared { code: "b2".into() }));
         assert_eq!(c.server("Alt2"), None);

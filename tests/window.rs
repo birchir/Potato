@@ -252,6 +252,23 @@ fn click_and_type_everywhere() {
         widths.push(width(&h));
     }
     assert!(widths[0] < widths[1] && widths[1] < widths[2], "Small, Medium and Large each change the pictures: {widths:?}");
+    h.get_by_role_and_label(Role::Button, "Hide Previews").click();
+    steps(&mut h, 4);
+    assert!(h.query_by_label("Picture Of Alt1").is_none(), "no pictures while hidden");
+    assert!(h.query_by_label_contains("of a CPU core per alt").is_some(), "it says what showing them costs");
+    save(&mut h, "previews-hidden");
+    h.get_by_role_and_label(Role::Button, "Show Alt1").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::Button, "Back").click();
+    potato::preview::OUTSIDE.store(true, std::sync::atomic::Ordering::Relaxed);
+    steps(&mut h, 20);
+    h.get_by_role_and_label(Role::Button, "Show Previews").click();
+    steps(&mut h, 20);
+    save(&mut h, "move-in");
+    h.get_by_role_and_label(Role::Button, "Move Alt1 Into Potato").click();
+    steps(&mut h, 4);
+    potato::preview::OUTSIDE.store(false, std::sync::atomic::Ordering::Relaxed);
+    assert!(h.query_by_label("Picture Of Alt1").is_some());
     // the command bar's buttons each do something
     h.get_by_label("Free PC RAM").scroll_to_me();
     steps(&mut h, 20);
@@ -373,7 +390,12 @@ fn click_and_type_everywhere() {
     assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "60 FPS In RDPs uses more CPU");
     h.get_by_role_and_label(Role::Switch, "60 FPS In RDPs").click();
     steps(&mut h, 30);
-    assert!(h.query_by_label_contains("Reconnect Your RDPs").is_some(), "a switch changes Windows");
+    assert!(h.query_by_label_contains("Restart The PC").is_some(), "a switch changes Windows");
+    for (name, says) in [("Use The Graphics Card In RDPs", "Restart The PC"), ("Use The Older RDP Display Driver", "Restart The PC"), ("Keep Minimized RDPs Running", "Reconnect Your RDPs")] {
+        h.get_by_role_and_label(Role::Switch, name).click();
+        steps(&mut h, 30);
+        assert!(h.query_by_label_contains(says).is_some(), "{name}");
+    }
     save(&mut h, "rdp-lag");
     h.get_by_role_and_label(Role::Tab, "Multiple RDPs").click();
     steps(&mut h, 4);

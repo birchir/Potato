@@ -12,7 +12,7 @@ impl App {
     }
 
     pub(super) fn play_page(&mut self, ui: &mut Ui, e: &mut Engine, name: &str) {
-        ui.ctx().request_repaint_after(Duration::from_millis(500));   // keeps the stage told it's still on screen
+        ui.ctx().request_repaint_after(Duration::from_secs(1));   // keeps the stage told it's still on screen (stage::FORGET)
         let open: Vec<(String, Option<Link>)> = self.wins.iter().filter_map(|w| match &w.kind {
             Kind::Rdp(n) if w.link.is_some() => Some((n.clone(), w.link)),
             _ => None,

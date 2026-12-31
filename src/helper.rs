@@ -100,6 +100,8 @@ pub struct SessionJobs {
     hung: HashSet<isize>,
     freezes: u32,
     shot_done: u64,
+    /// seconds this has run: what needs a list of every program isn't done each second, since every alt does it
+    seconds: u64,
     /// Roblox's one-client lock, held while Multiple Roblox At Once is on
     multi: Vec<isize>,
 }
@@ -244,7 +246,10 @@ pub fn session_tick(me: &str, jobs: &mut SessionJobs) {
     serve_rejoins(me, &mut jobs.rejoined);
     let config = std::fs::read_to_string(crate::engine::config_path()).map(|t| crate::config::Config::from_json(&t)).unwrap_or_default();
     let a = config.account(me);
-    mute(a.on && a.mute, &mut jobs.muted);
+    jobs.seconds += 1;
+    if jobs.seconds % 3 == 0 {
+        mute(a.on && a.mute, &mut jobs.muted);
+    }
     hold_multi(a.on && a.multi_roblox, &mut jobs.multi);
     serve_tidy();
     serve_roblox();
@@ -255,7 +260,7 @@ pub fn session_tick(me: &str, jobs: &mut SessionJobs) {
     }
     // Roblox that never opened a window (it started without internet) piles up in the tray and makes new
     // launches quit at once: close it once it's been stuck for a while
-    if a.on {
+    if a.on && jobs.seconds % 10 == 0 {
         let shown: HashSet<u32> = windows.iter().map(|h| {
             let mut pid = 0;
             unsafe { GetWindowThreadProcessId(HWND(*h as *mut _), Some(&mut pid)) };

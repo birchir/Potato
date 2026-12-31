@@ -4,6 +4,9 @@ use super::*;
 /// How far apart the rows of Playing Now are; the graph beside it is as tall as five.
 const PLAYING_ROW: f32 = 50.0;
 
+/// Measured with a picture that never stops moving (docs/benchmarks.md): about 2% of one core more than hidden.
+const PREVIEW_COST: &str = "Previews use about 2% of a CPU core per alt";
+
 /// Every Roblox's CPU use together, in percent of the whole PC.
 fn roblox_cpu(e: &Engine) -> f32 {
     (e.cpu_pct.values().sum::<f32>().clamp(0.0, 100.0) + 0.0).round()
@@ -32,7 +35,7 @@ impl App {
             if button(ui, Some(Icon::Broom), "Free Roblox RAM", busy == Some("trim"), true).on_hover_text("Frees the RAM every Roblox isn't using right now").clicked() {
                 self.run_action("trim", ui.ctx(), |e| e.trim_all(true));
             }
-            if button(ui, Some(Icon::Ram), "Free PC RAM", busy == Some("clean"), false).on_hover_text("Clears files Windows keeps in RAM just in case").clicked() {
+            if button(ui, Some(Icon::Ram), "Free PC RAM", busy == Some("clean"), false).on_hover_text("Frees the RAM every program on this PC isn't using right now").clicked() {
                 self.run_action("clean", ui.ctx(), |e| e.clean(true));
             }
             let armed = self.confirm_restart.is_some_and(|t| t.elapsed() < Duration::from_secs(4));
@@ -108,7 +111,14 @@ impl App {
         // a closed alt is a button, not an empty box
         let (tiles, closed): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().partition(|t| t.win.is_some());
         let mut act: Option<(&'static str, String)> = None;
-        let (mut open, mut set_up) = (None, false);
+        let (mut open, mut set_up, mut move_in, mut show) = (None, false, false, None);
+        let outside: Vec<(String, u32)> = if e.config.own_windows { Vec::new() } else {
+            self.wins.iter().filter(|w| w.outside).filter_map(|w| match &w.kind {
+                Kind::Rdp(n) if accounts.contains(n) => Some((n.clone(), w.pid)),
+                _ => None,
+            }).collect()
+        };
+        let mut hide = e.config.hide_previews;
         // pictures fill the row; each size has fewer across than the one below it, so all three always differ
         let (gap, avail) = (16.0, ui.available_width() - PAD * 2.0);
         let fit = |min: u32| (((avail + gap) / (min as f32 + gap)) as usize).max(1);
@@ -125,14 +135,42 @@ impl App {
         let note = if tiles.is_empty() { "Nothing open right now".into() } else { format!("{} open", tiles.len()) };
         card_with(ui, "Live Windows", &note, |ui| {
             let id = ui.scope_id().with("tile-size");
+            if hide {
+                if action(ui, "Show Previews", false).clicked() {
+                    hide = false;
+                }
+                ui.label(crate::widgets::small(PREVIEW_COST));
+                return;
+            }
+            if action(ui, "Hide Previews", false).on_hover_text(format!("{PREVIEW_COST}. Your alts keep running")).clicked() {
+                hide = true;
+            }
+            ui.add_space(6.0);
             picked = segmented(ui, id, &mut size, &[(SMALL, "Small"), (MEDIUM, "Medium"), (LARGE, "Large")]);
         }, |ui| {
             if tiles.is_empty() && closed.is_empty() {
                 empty(ui, Icon::Desktop, "Nothing Open Yet", "Open Roblox, or add an alt on the RDPs page, and it shows up here live");
                 ui.vertical_centered(|ui| set_up = primary(ui, "Set Up My Alts").clicked());
             }
+            if !outside.is_empty() {
+                ui.horizontal(|ui| {
+                    let what = if let [(n, _)] = &outside[..] { n.clone() } else { format!("{} Alts", outside.len()) };
+                    move_in = primary(ui, &format!("Move {what} Into Potato")).clicked();
+                    ui.label(crate::widgets::small("Takes their windows off the taskbar. They stay signed in with everything running"));
+                });
+                ui.add_space(8.0);
+            }
+            if e.config.hide_previews {
+                ui.horizontal_wrapped(|ui| {
+                    for t in &tiles {
+                        if button(ui, None, &format!("Show {}", t.name), false, false).clicked() {
+                            show = t.win.clone().map(|w| (w, t.name.clone()));
+                        }
+                    }
+                });
+            }
             let w = ((avail - gap * (cols - 1) as f32) / cols as f32).floor();
-            for (i, row) in tiles.chunks(cols).enumerate() {
+            for (i, row) in tiles.chunks(cols).enumerate().filter(|_| !e.config.hide_previews) {
                 if i > 0 {
                     ui.add_space(gap - 4.0);   // the rows' own spacing makes up the rest
                 }
@@ -156,6 +194,13 @@ impl App {
                 });
             }
         });
+        e.config.hide_previews = hide;
+        if move_in {
+            self.move_in(e, outside);
+        }
+        if let Some((win, name)) = show {
+            self.show_window(&win, name);
+        }
         if picked {
             self.tile_w = Some(size);
         }
@@ -263,6 +308,10 @@ impl App {
             .unwrap_or_else(|| (c.user.clone(), c.user.clone()))
     }
 
+    fn show_window(&mut self, win: &crate::preview::Win, name: String) {
+        if win.link.is_some() { self.play(name) } else { crate::preview::focus(win.hwnd) }
+    }
+
     /// One live tile. Returns what was clicked: ("trim", user) or ("trim-pid", "pid name").
     fn tile(&mut self, ui: &mut Ui, e: &Engine, t: &Tile, w: f32) -> Option<(&'static str, String)> {
         let mut act = None;
@@ -300,7 +349,7 @@ impl App {
         let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
         ui.painter().rect_stroke(pic, 8.0, Stroke::new(1.0, EDGE.lerp_to_gamma(TEXT, hover)), egui::StrokeKind::Inside);
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() && let Some(win) = &t.win {
-            if win.link.is_some() { self.play(t.name.clone()) } else { crate::preview::focus(win.hwnd) }
+            self.show_window(win, t.name.clone());
         }
         {
             let ui = &mut ui.new_child(egui::UiBuilder::new().max_rect(bar.shrink2(vec2(2.0, 0.0))).layout(egui::Layout::right_to_left(egui::Align::Center)));

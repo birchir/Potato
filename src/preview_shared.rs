@@ -17,6 +17,8 @@ pub struct Win {
     pub pid: u32,
     pub kind: Kind,
     pub minimized: bool,
+    /// Windows' own Remote Desktop app: on the taskbar, not something Potato can show inside itself
+    pub outside: bool,
     /// how its connection is doing, for an alt open inside Potato (None: any other window)
     pub link: Option<crate::stage::Link>,
 }

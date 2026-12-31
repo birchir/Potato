@@ -52,6 +52,9 @@ pub struct Rdp {
     /// the lag and picture settings below, as Windows has them now
     pub tcp_only: bool,
     pub fps60: bool,
+    pub gpu: bool,
+    pub old_driver: bool,
+    pub keep_minimized: bool,
     pub hide_alts: bool,
     /// Windows' ImageQuality / MaxCompressionLevel, None when left to Windows
     pub quality: Option<u32>,
@@ -61,6 +64,8 @@ pub struct Rdp {
 /// Group Policy's Remote Desktop key: what `gpedit` writes, so Windows reads it without gpedit (Home has none).
 const POLICY: &str = r"HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
 const WINSTATIONS: &str = r"HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations";
+/// Windows' Remote Desktop app, for every user.
+const CLIENT: &str = r"HKLM:\SOFTWARE\Microsoft\Terminal Server Client";
 const SIGN_IN_LIST: &str = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList";
 
 /// The RDP settings Potato can change, Windows-wide. Values are from Windows' own TerminalServer.admx (and
@@ -72,6 +77,15 @@ pub enum Setting {
     /// DWMFRAMEINTERVAL 15: 60 FPS instead of 30. Never above 33 (Windows' default): at 50 and 66 no alt could sign in
     /// any more on Windows 10 (VM, 2026-12-30), so a "lower FPS" option isn't possible this way
     Fps60,
+    /// "Use hardware graphics adapters for all Remote Desktop Services sessions": programs in alts draw on the graphics
+    /// card. The video settings that usually come with it (AVC) stay as they are: those can drop alts
+    Gpu,
+    /// "Use WDDM graphics display driver for Remote Desktop Connections" off: the macro guides' fix for alts that crash
+    /// or freeze once three or more are open
+    OldDriver,
+    /// RemoteDesktop_SuppressWhenMinimized 2: a minimized Remote Desktop window keeps drawing, so macros in it work.
+    /// Alts inside Potato never need it (viewer.rs)
+    KeepMinimized,
     /// each alt hidden from Windows' sign-in screen (they still sign in over RDP)
     HideAlts,
     /// ImageQuality: 1 Lossless, 2 High, 3 Medium, 4 Low
@@ -87,6 +101,9 @@ pub fn writes(setting: Setting, value: Option<u32>, alts: &[String], me: &str) -
     match setting {
         Setting::TcpOnly => vec![format!("{POLICY}|SelectTransport|{v}"), format!("{POLICY}\\Client|fClientDisableUDP|{v}")],
         Setting::Fps60 => vec![format!("{WINSTATIONS}|DWMFRAMEINTERVAL|{v}")],
+        Setting::Gpu => vec![format!("{POLICY}|bEnumerateHWBeforeSW|{v}")],
+        Setting::OldDriver => vec![format!("{POLICY}|fEnableWddmDriver|{v}")],
+        Setting::KeepMinimized => vec![format!("{CLIENT}|RemoteDesktop_SuppressWhenMinimized|{v}")],
         Setting::Quality => vec![format!("{POLICY}|ImageQuality|{v}")],
         Setting::Compression => vec![format!("{POLICY}|MaxCompressionLevel|{v}")],
         Setting::HideAlts => alts.iter().filter(|a| !a.eq_ignore_ascii_case(me)).map(|a| format!("{SIGN_IN_LIST}|{a}|{v}")).collect(),
@@ -195,6 +212,9 @@ $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal S
 "TCPONLY=" + ($pol.SelectTransport -eq 1)
 "QUALITY=$($pol.ImageQuality)"
 "COMPRESSION=$($pol.MaxCompressionLevel)"
+"GPU=" + ($pol.bEnumerateHWBeforeSW -eq 1)
+"OLDDRIVER=" + ($null -ne $pol.fEnableWddmDriver -and $pol.fEnableWddmDriver -eq 0)
+"KEEPMIN=" + ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Terminal Server Client' -ErrorAction SilentlyContinue).RemoteDesktop_SuppressWhenMinimized -eq 2)
 "FPS60=" + ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' -ErrorAction SilentlyContinue).DWMFRAMEINTERVAL -eq 15)
 $hk = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
 $hidden = Get-ItemProperty $hk -ErrorAction SilentlyContinue
@@ -229,6 +249,7 @@ pub fn look() -> Rdp {
         && std::fs::read(original()).ok().and_then(|o| patched(&o)).is_some_and(|p| Some(p) == dll));
     Rdp { patch, accounts, can_undo, windows: tag("WINDOWS="), service: tag("SERVICE="), port: tag("PORT="),
           listening: tag("LISTENING=").eq_ignore_ascii_case("true"), tcp_only: tag("TCPONLY=") == "True", fps60: tag("FPS60=") == "True",
+          gpu: tag("GPU=") == "True", old_driver: tag("OLDDRIVER=") == "True", keep_minimized: tag("KEEPMIN=") == "True",
           hide_alts: tag("HIDEALTS=") == "True", quality: tag("QUALITY=").parse().ok(), compression: tag("COMPRESSION=").parse().ok(), ..Rdp::default() }
 }
 
@@ -554,7 +575,7 @@ exit 0
     for a in alts {
         system::powershell(&format!("{FIND_SHORTCUTS}{CLEAR}"), &[("POTATO_NAME", a), ("POTATO_ADDR", &address(a))])?;
     }
-    [Setting::TcpOnly, Setting::Fps60, Setting::Quality, Setting::Compression, Setting::HideAlts].into_iter().try_for_each(|s| set(s, None, alts))
+    [Setting::TcpOnly, Setting::Fps60, Setting::Gpu, Setting::OldDriver, Setting::KeepMinimized, Setting::Quality, Setting::Compression, Setting::HideAlts].into_iter().try_for_each(|s| set(s, None, alts))
 }
 
 /// Tidy Desktop: pin only File Explorer and the alt's default browser (Windows' taskbar layout policy in the alt's
@@ -665,6 +686,8 @@ mod tests {
     fn settings_write_the_admx_values() {
         let alts = ["Alt1".to_string(), "Jay".to_string()];
         assert_eq!(writes(Setting::TcpOnly, Some(1), &[], ""), [format!("{POLICY}|SelectTransport|1"), format!("{POLICY}\\Client|fClientDisableUDP|1")]);
+        assert_eq!(writes(Setting::OldDriver, Some(0), &[], ""), [format!("{POLICY}|fEnableWddmDriver|0")]);
+        assert_eq!(writes(Setting::Gpu, None, &[], ""), [format!("{POLICY}|bEnumerateHWBeforeSW|")], "off takes it out");
         assert_eq!(writes(Setting::Fps60, Some(15), &[], ""), [format!("{WINSTATIONS}|DWMFRAMEINTERVAL|15")]);
         assert_eq!(writes(Setting::Quality, None, &[], ""), [format!("{POLICY}|ImageQuality|")], "None removes it");
         assert_eq!(writes(Setting::HideAlts, Some(0), &alts, "jay"), [format!("{SIGN_IN_LIST}|Alt1|0")], "never hides you");

@@ -9,10 +9,14 @@ Every reading, in % of one CPU core. Lower is better. Each one is an average ove
 | The Alt Is | App | Reading 1 | Reading 2 | What Is Counted |
 |---|---|---|---|---|
 | Hidden | Potato 1.11.1 | 7.3 | 7.4 | All of Potato + Remote Desktop |
+| Hidden | Potato 1.12.1 | 2.7 | 2.8 | All of Potato + Remote Desktop |
 | Hidden | Nexus 0.1.0 Beta 2 | 17.6 | 17.5 | Its service and capture program + Remote Desktop |
 | Small Preview | Potato 1.11.1 | 23.9 | 23.6 | The alt's own Potato programs + Remote Desktop |
+| Small Preview | Potato 1.12.1 | 3.8 | 3.9 | The alt's own Potato programs + Remote Desktop |
 | Small Preview | Nexus 0.1.0 Beta 2 | 12.5 | 12.5 | Its service and capture program + Remote Desktop |
 | Being Played | Potato 1.11.1 | 30.9 | 30.8 | All of Potato + Remote Desktop |
+| Being Played, Second Session | Potato 1.11.1 | 66.8 | 64.2 | All of Potato + Remote Desktop |
+| Being Played, Second Session | Potato 1.12.1 | 58.8 | 58.6 | All of Potato + Remote Desktop |
 | Being Played | Nexus 0.1.0 Beta 2 | 80.9 | 85.3 | Its service and capture program + Remote Desktop |
 
 ### How It Was Measured
@@ -31,8 +35,11 @@ Every reading, in % of one CPU core. Lower is better. Each one is an average ove
   told apart: 40 to 41% for Potato's preview page, 239% for Nexus's preview page and 164 to 173% while playing in
   it. Potato's "Being Played" number includes its window.
 - **Speed.** With Nexus's window open, the test picture ran at 20 to 28 pictures a second, against 30 to 31 in Potato.
-- **The preview.** Potato's small preview should cost much less than playing the alt. It doesn't yet when the picture never
-  stops moving.
+- **Playing, measured twice.** Later the same day Potato 1.11.1 read 64 to 67% while playing, against 31% in the first
+  session, and why isn't known. Nexus wasn't measured again, so only compare readings from the same session.
+- **1.12.1, hidden.** Measured in the second session, 30 seconds each.
+- **The preview.** Up to 1.11.1 Potato's small preview cost nearly as much as playing the alt when the picture never stopped
+  moving. 1.12.1 fixes that. It was measured later the same day, in the same virtual machine.
 
 ## Freeing RAM
 
@@ -42,6 +49,10 @@ One click on each tool's clean button with Bee Swarm Simulator open. All numbers
 |---|---|---|---|---|---|---|---|
 | Potato 1.11.1 | 1 | 3787 | 4835 | +1048 | 2268 | 256 | 671 |
 | Potato 1.11.1 | 2 | 3743 | 4761 | +1018 | 2374 | 292 | 770 |
+| Potato 1.12.1 | 1 | | | +1845 | | | |
+| Potato 1.12.1 | 2 | | | +1453 | | | |
+| Mem Reduct 3.5.2, Next To 1.12.1 | 1 | | | +1029 | | | |
+| Mem Reduct 3.5.2, Next To 1.12.1 | 2 | | | +1146 | | | |
 | Mem Reduct 3.5.2 | 1 | 3945 | 5723 | +1778 | 2107 | 270 | 730 |
 | Mem Reduct 3.5.2 | 2 | 4734 | 5927 | +1193 | 2152 | 302 | 701 |
 | Process Lasso 19.2 | 1 | 3410 | 3982 | +572 | 2428 | 2378 | 2390 |
@@ -65,6 +76,9 @@ What each tool uses itself, in the background with the game open, over 40 second
 
 ### What It Doesn't Show
 
+- **Potato 1.12.1 against Mem Reduct.** 1.12.1 cleans the same things Mem Reduct does by default. The two took turns on the same
+  disk after one restart: Potato, Mem Reduct, Mem Reduct, Potato. The first clean after a restart always frees more, so
+  Potato's first number flatters it. In the second round both started from 4.3 GB free, and they came out about equal.
 - **Only two rounds each.** Windows' own programs come and go, so small differences mean little.
 - **An extra click.** Potato's disk had one practice clean before round 1. That one freed about as much.
 - **Different jobs.** Process Lasso is made for sharing out the CPU, not for freeing RAM. Its automatic RAM trimming is off by
