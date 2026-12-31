@@ -9,18 +9,34 @@ on:
 permissions:
   contents: read
 jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4   # the compiled libraries, so only Potato itself is compiled again
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --lib
   windows:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - run: cargo test --lib
+      - uses: actions/cache@v4   # the compiled libraries, so only Potato itself is compiled again
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: build-${{ hashFiles('Cargo.lock') }}
       - run: cargo build --release
       - uses: actions/upload-artifact@v4
         with:
           name: Potato
           path: target/release/potato.exe
   release:
-    needs: windows
+    needs: [test, windows]
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     permissions:
