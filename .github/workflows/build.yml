@@ -46,6 +46,17 @@ jobs:
     steps:
       - uses: googleapis/release-please-action@v5
         id: release
+      # the release commit is the owner's, or GitHub lists the bot as a contributor. Merge it with: gh pr merge N --rebase
+      - if: steps.release.outputs.pr
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+      - if: steps.release.outputs.pr
+        run: |
+          git config user.name "${{ github.repository_owner }}"
+          git config user.email "${{ github.repository_owner_id }}+${{ github.repository_owner }}@users.noreply.github.com"
+          git commit --amend --no-edit --reset-author
+          git push --force
       - if: steps.release.outputs.release_created
         uses: actions/download-artifact@v4
         with:
