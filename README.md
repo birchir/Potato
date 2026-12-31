@@ -56,21 +56,20 @@ What each tool can do:
 
 ### Running An Alt
 
-The CPU it takes to run one alt. 100% is one CPU core, and lower is better. Hidden and the preview were measured on Potato
-1.12.1, Being Played on 1.11.1. A later session read higher for Being Played: see the [full results](docs/benchmarks.md).
+**Potato used less CPU than Nexus in every test.** This is the CPU it takes to run one alt. 100% is one CPU core, and lower is better.
 
-| The Alt Is | Potato | Nexus 0.1.0 Beta 2 |
-|---|---|---|
-| Hidden | **3%** | 18% |
-| Shown As A Small Preview | **4%** | 12% |
-| Being Played | **31%** | 83% |
+| The Alt Is | Potato 1.12.1 | Nexus 0.1.0 Beta 2 | Potato Uses |
+|---|---|---|---|
+| Hidden | **3%** | 18% | 84% Less |
+| Shown As A Small Preview | **4%** | 12% | 69% Less |
+| Being Played | **59%** | 83% | 29% Less |
 
-This PC had **no graphics card**. Nexus is built to use one, so expect it to do better on a PC that has one. We haven't
+Both ran on the same virtual machine, in different sessions on the same day. It had **no graphics card**. Nexus is built to use one, so expect it to do better on a PC that has one. We haven't
 measured that yet.
 
 ### Freeing RAM
 
-One click with Bee Swarm Simulator open, on a PC with 8 GB. Each tool was tested twice.
+**Potato freed the most RAM in both rounds.** One click with Bee Swarm Simulator open, on a PC with 8 GB. Each tool was tested twice.
 
 | | Potato 1.12.1 | Mem Reduct 3.5.2 | Process Lasso 19.2 |
 |---|---|---|---|
@@ -101,7 +100,7 @@ Measured on 2026-12-31 on a Windows 10 virtual machine. [How it was measured, an
 | | |
 |---|---|
 | **Play alts inside Potato** | The Overview shows every alt live. Click one and it fills the window, ready to play, and one click switches to the next. An alt you can't see only sends a picture every 5 seconds, while everything in it keeps running at full speed. |
-| **RDP alts** | Allow Multiple RDPs, so all your alts can be signed in at once. It uses [TermWrap](https://github.com/llccd/TermWrap) (MIT), downloaded from its GitHub release and checked against a fixed SHA-256, so Windows updates don't undo it. Potato makes new alt accounts, opens each one with no password box, and puts a shortcut for each on your desktop, at 1366x768, 1800x768 or 1920x1080. Alts' passwords never expire, so they can't get locked out. Lag And Picture has TCP instead of UDP, 60 FPS, letting alts use your graphics card, an older display driver for RDPs that crash with 3 or more open, keeping minimized RDPs from outside Potato running, picture quality, compression and hiding alts from the sign-in screen, and there are repairs for alts that won't connect. |
+| **RDP alts** | Allow Multiple RDPs, so all your alts can be signed in at once. It uses [TermWrap](https://github.com/llccd/TermWrap) (MIT), downloaded from its GitHub release and checked against a fixed SHA-256, so Windows updates don't undo it. Potato makes new alt accounts, opens each one with no password box, and puts a shortcut for each on your desktop, at 1366x768, 1800x768 or 1920x1080. Alts' passwords never expire, so they can't get locked out. RDP Speed, under Performance, has TCP instead of UDP, 60 FPS, letting alts use your graphics card, an older display driver for RDPs that crash with 3 or more open, keeping minimized RDPs from outside Potato running, picture quality and compression. Alts can be hidden from the sign-in screen, and there are repairs for alts that won't connect. |
 | **Set Up** | Step by step from a new PC to alts signed in to Roblox: how many this PC can run, a restore point, the alts, and Roblox installed in each one. You sign in on Roblox's own screen. |
 | **Fix Frozen Alts** | Notices when an alt stops responding, connects it again, and restarts it if that doesn't help. An alt whose screen is just standing still is left alone. |
 | **Private servers** | Save private server links under a name, pick one for each alt, and send it there with one click. |
@@ -111,7 +110,7 @@ Measured on 2026-12-31 on a Windows 10 virtual machine. [How it was measured, an
 | | |
 |---|---|
 | **Overview** | What Roblox uses of the PC's CPU and RAM, graphed, with every client's game, avatar, RAM and CPU. |
-| **Optimize** | One Optimize Now button turns on freeing Roblox's RAM every 5 minutes, Windows' High Performance plan, Smoother RDPs (Windows' Remote Desktop picture and connection settings for laggy alts), Lighter RDPs and Fast Startup off. Lighter RDPs turns off OneDrive, Phone Link, background apps, game recording and see-through effects in your alts and frees the RAM Windows holds in them. It never changes your own login, and turning it off puts every setting back. Each one has its own switch to turn it back off. CPU boost off and separate CPU cores for RDPs are listed apart under Optional, and Optimize Now leaves them alone. A setting that lets your PC run less or use more CPU is marked Lowers Performance. |
+| **Optimize** | One Optimize Now button turns on freeing Roblox's RAM every 5 minutes, Windows' High Performance plan, Smoother RDPs (Windows' Remote Desktop picture and connection settings for laggy alts), Lighter RDPs and Fast Startup off. Lighter RDPs turns off OneDrive, Phone Link, background apps, game recording and see-through effects in your alts and frees the RAM Windows holds in them. It never changes your own login, and turning it off puts every setting back. Each one has its own switch to turn it back off. CPU boost off and separate CPU cores for RDPs are on the CPU page, and Optimize Now leaves them alone. What Things Cost says what each alt uses and what each setting saves. A setting that lets your PC run less or use more CPU is marked Lowers Performance. |
 | **Stop Windows Updates** | Stops Windows updating and restarting by itself, so an update can't undo alts signing in together, and keeps it stopped. The Microsoft Store can't install or update apps until you undo it. |
 | **Upload cap and timer** | Limits how fast Roblox uploads on a slow connection, and turns the PC off at a time you pick. |
 | **Discord reports** | Posts each account's RAM, CPU, uptime, freezes and restarts to a Discord webhook, with a screenshot of each RDP's Roblox. |

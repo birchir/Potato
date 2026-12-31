@@ -181,8 +181,6 @@ fn play_set_up_and_private_servers() {
     h.get_by_role_and_label(Role::Switch, "Fix Frozen Alts").click();
     steps(&mut h, 4);
     assert_eq!(saved()["fixFrozen"], false);
-    h.get_by_role_and_label(Role::Tab, "Private Servers").scroll_to_me();
-    steps(&mut h, 20);
     h.get_by_role_and_label(Role::Tab, "Private Servers").click();
     steps(&mut h, 4);
     for (label, role, text) in [("Server Name", Role::TextInput, "Farm"), ("Link", Role::PasswordInput, "https://www.roblox.com/share?code=abc123&type=Server")] {
@@ -358,11 +356,13 @@ fn click_and_type_everywhere() {
     h.get_by_role_and_label(Role::Switch, "High Performance Power Plan").click();
     steps(&mut h, 30);
     assert!(!potato::power::read().high_performance, "its switch puts the power plan back");
+    save(&mut h, "performance-optimize");
+    h.get_by_role_and_label(Role::Tab, "CPU").click();
+    steps(&mut h, 4);
     h.get_by_role_and_label(Role::Switch, "Turn Off CPU Boost").click();
     steps(&mut h, 30);
     assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "only Turn Off CPU Boost leaves the PC able to run less");
     assert!(potato::power::read().boost_off, "the optional ones still have their own switch");
-    save(&mut h, "performance-optimize");
     h.get_by_role_and_label(Role::Tab, "Windows").click();
     steps(&mut h, 4);
     h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();
@@ -370,9 +370,16 @@ fn click_and_type_everywhere() {
     assert!(potato::power::read().updates_off && saved()["blockUpdates"] == true, "Stop Windows Updates stops them and remembers it");
     assert!(h.query_all_by_label_contains("Microsoft Store").count() >= 2, "and warns about the Microsoft Store, on the page and when it's done");
     save(&mut h, "performance-windows");
-    h.get_by_role_and_label(Role::Tab, "Fine Tune").click();
+    h.get_by_role_and_label(Role::Tab, "RAM And Restarts").click();
     steps(&mut h, 4);
-    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 0, "limits on Roblox free the PC up, so they have no tag");
+    save(&mut h, "performance-ram");
+    h.get_by_role_and_label(Role::Tab, "What Things Cost").click();
+    steps(&mut h, 4);
+    assert!(h.query_by_label("Small Preview").is_some() && h.query_by_label("About 4%").is_some(), "it says what a preview costs");
+    save(&mut h, "performance-costs");
+    h.get_by_role_and_label(Role::Tab, "CPU").click();
+    steps(&mut h, 4);
+    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "only CPU boost has the tag: limits on Roblox free the PC up");
     h.get_by_label("Cores For RDPs And Macros").scroll_to_me();
     steps(&mut h, 20);
     h.get_by_label("Cores For RDPs And Macros").click();
@@ -383,9 +390,7 @@ fn click_and_type_everywhere() {
     save(&mut h, "clicked-performance");
 
     // RDPs: the lag switches answer (the demo Windows keeps its answers, so the toast is the check)
-    h.get_by_role_and_label(Role::Tab, "RDPs").click();
-    steps(&mut h, 6);
-    h.get_by_role_and_label(Role::Tab, "Lag And Picture").click();
+    h.get_by_role_and_label(Role::Tab, "RDP Speed").click();
     steps(&mut h, 4);
     assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "60 FPS In RDPs uses more CPU");
     h.get_by_role_and_label(Role::Switch, "60 FPS In RDPs").click();
@@ -405,7 +410,9 @@ fn click_and_type_everywhere() {
 
     // RDPs: boosting size, a desktop shortcut, a new account typed in
     save(&mut h, "rdp-service");
-    h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();   // now its Undo, shown here too
+    h.get_by_role_and_label(Role::Tab, "Windows").click();
+    steps(&mut h, 4);
+    h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();   // now its Undo
     steps(&mut h, 30);
     assert!(!potato::power::read().updates_off && saved()["blockUpdates"] == false, "Undo turns updates back on");
     h.get_by_role_and_label(Role::Tab, "Alts").click();

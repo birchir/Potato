@@ -174,6 +174,25 @@ pub fn nav_item(ui: &mut Ui, kind: Icon, name: &str, picked: bool, alert: bool) 
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
 }
 
+/// A part of a page, under it in the side menu, along a thin line.
+pub fn nav_part(ui: &mut Ui, name: &str, picked: bool) -> egui::Response {
+    let (rect, resp) = ui.allocate_exact_size(vec2(ui.available_width(), NAV_PART), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
+    let on = ui.ctx().animate_bool_with_time(resp.id.with("on"), picked, dur(0.15));
+    let p = ui.painter();
+    p.vline(rect.left() + 21.0, rect.y_range(), Stroke::new(1.0, EDGE));
+    let pill = egui::Rect::from_min_max(egui::pos2(rect.left() + 32.0, rect.top() + 1.0), rect.max - vec2(0.0, 1.0));
+    p.rect_filled(pill, 8.0, CARD.gamma_multiply(hover * (1.0 - on)));
+    p.rect_filled(pill, 8.0, PICKED.gamma_multiply(on));
+    p.rect_stroke(pill, 8.0, Stroke::new(1.0, PICKED_EDGE.gamma_multiply(on)), egui::StrokeKind::Inside);
+    p.text(egui::pos2(rect.left() + 42.0, rect.center().y), egui::Align2::LEFT_CENTER, name, egui::FontId::proportional(13.0), DIM.lerp_to_gamma(TEXT, hover.max(on)));
+    resp.widget_info(|| egui::WidgetInfo::selected(egui::Role::Tab, true, picked, name));
+    resp.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// How tall one is.
+pub const NAV_PART: f32 = 29.0;
+
 /// One line of a side menu, for the window's pages and for a page's own sections.
 fn side_row(ui: &Ui, resp: &egui::Response, rect: egui::Rect, kind: Icon, name: &str, picked: bool, icons: &str) {
     let hover = ui.ctx().animate_bool_with_time(resp.id.with("hover"), resp.hovered(), dur(0.1));
@@ -241,6 +260,13 @@ pub fn tabs(ui: &mut Ui, picked: &mut usize, names: &[&str]) {
 pub fn facts(ui: &mut Ui, items: &[(&str, String)]) {
     let list: Vec<Stat> = items.iter().map(|(name, value)| Stat { name, value: value.clone(), note: String::new(), good: false, art: None }).collect();
     boxes(ui, &list, 18.0);
+}
+
+/// What something costs or saves: its name and a plain sentence, and the number on the right.
+pub fn cost_row(ui: &mut Ui, kind: Icon, name: &str, note: &str, value: &str) {
+    row(ui, kind, name, note, |ui, id| {
+        ui.label(semi(value, 14.0).color(TEXT)).labelled_by(id);
+    });
 }
 
 /// One fact in a list of them: its name, then it.

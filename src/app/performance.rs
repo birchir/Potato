@@ -1,4 +1,4 @@
-//! Performance: Optimize, Fine Tune and the Windows switches.
+//! Performance: everything that makes the PC lighter, a part each in the side menu, and what things cost.
 use super::*;
 
 impl App {
@@ -7,8 +7,7 @@ impl App {
     pub(super) fn performance_page(&mut self, ui: &mut Ui, e: &mut Engine) {
         let power = *self.power.lock().unwrap();
         let busy = *self.busy.lock().unwrap();
-        let cores = e.cores as u32;
-        enum Fix { Power(Item), Trim, HelperCores, Light }
+        enum Fix { Power(Item), Trim, Light }
         let rdp_busy = e.rdp.lock().unwrap().busy.is_some();
         let p = power.unwrap_or_default();
         // (on, title, note, what its switch does)
@@ -16,51 +15,64 @@ impl App {
             (e.config.trim_minutes > 0, Icon::Broom, "Free Roblox RAM Every 5 Minutes", "Keeps every Roblox's RAM low while you play", Fix::Trim),
             (p.high_performance, Icon::Bolt, "High Performance Power Plan", "Windows stops slowing your CPU down to save power. Off goes back to Balanced", Fix::Power(Item::HighPerformance)),
             (p.smooth_rdp, Icon::Desktop, "Smoother RDPs", "Fixes laggy, low FPS RDPs: medium picture quality and a steadier connection. Open RDPs need to reconnect", Fix::Power(Item::SmoothRdp)),
-            (e.config.light_rdps, Icon::Apps, "Lighter RDPs", "Turns off OneDrive and background apps in your alts and frees their RAM. Never changes your own login", Fix::Light),
+            (e.config.light_rdps, Icon::Apps, "Lighter RDPs", "Turns off OneDrive and background apps in your alts and frees about 190 MB of RAM per alt. Never changes your own login", Fix::Light),
             (p.fast_startup_off, Icon::Power, "Turn Off Fast Startup", "Shutting down really shuts down, so your PC starts fresh every time", Fix::Power(Item::FastStartupOff)),
-        ];
-        // not part of Optimize Now: they only help some PCs
-        let optional = [
-            (e.config.helper_cores > 0, Icon::Chip, "Separate CPU Cores For RDPs", "RDPs and macros get the last 2 cores, so Roblox has 2 fewer. Good with lots of alts open", Fix::HelperCores),
-            (p.boost_off, Icon::Cool, "Turn Off CPU Boost", "Lowers Performance: Your PC can run less, but stays cooler. Only turn it on if your PC overheats", Fix::Power(Item::BoostOff)),
         ];
         let done = items.iter().filter(|i| i.0).count();
         let mut run: Vec<(&Fix, bool)> = Vec::new();
-        page_head(ui, "Performance", "Make the whole PC lighter", |ui| {
+        let (title, about) = [
+            ("Performance", "One click for everything that helps every PC"),
+            ("RAM And Restarts", "Free RAM by itself, and start Roblox fresh before it gets heavy"),
+            ("CPU", "Share your CPU between Roblox, your RDPs and the rest of the PC"),
+            ("RDP Speed", "For RDPs that lag, freeze or crash"),
+            ("Windows", "Things Windows does that you may not want"),
+            ("What Things Cost", "What each thing uses and what each setting saves, measured by us"),
+        ][self.perf_tab.min(PERF_PARTS.len() - 1)];
+        page_head(ui, title, about, |ui| {
+            if self.perf_tab != 0 {
+                return;
+            }
             ui.add_enabled_ui(done < items.len() && !rdp_busy && busy.is_none() && power.is_some(), |ui| {
-                if button(ui, Some(Icon::Bolt), "Optimize Now", busy == Some("power"), true).on_hover_text("Turns on everything under Optimize, but nothing under Optional").clicked() {
+                if button(ui, Some(Icon::Bolt), "Optimize Now", busy == Some("power"), true).on_hover_text("Turns on everything below").clicked() {
                     run = items.iter().filter(|i| !i.0).map(|i| (&i.4, true)).collect();
                 }
             });
         });
-        let mut section = self.perf_tab;
-        tabs(ui, &mut section, &["Optimize", "Fine Tune", "Windows"]);
-        match section {
+        self.parts(ui, &PERF_PARTS);
+        match self.perf_tab {
             0 => {
                 let note = if done == items.len() { "Your PC is fully optimized".to_string() } else { format!("{done} of {} on", items.len()) };
-                for (title, note, list) in [("Optimize", note.as_str(), &items[..]), ("Optional", "Optimize Now leaves these alone", &optional[..])] {
-                    card(ui, title, note, |ui| {
-                        for (on, kind, title, note, fix) in list {
-                            let waiting = match fix { Fix::Power(_) => power.is_none() || busy.is_some(), Fix::Light => rdp_busy, _ => false };
-                            ui.add_enabled_ui(!waiting, |ui| {
-                                let mut v = *on;
-                                if switch_row(ui, *kind, title, note, &mut v) {
-                                    run.push((fix, v));
-                                }
-                            });
+                card(ui, "Optimize", &note, |ui| {
+                    for (on, kind, title, note, fix) in &items {
+                        let waiting = match fix { Fix::Power(_) => power.is_none() || busy.is_some(), Fix::Light => rdp_busy, _ => false };
+                        ui.add_enabled_ui(!waiting, |ui| {
+                            let mut v = *on;
+                            if switch_row(ui, *kind, title, note, &mut v) {
+                                run.push((fix, v));
+                            }
+                        });
+                    }
+                });
+            }
+            1 => self.ram_part(ui, e),
+            2 => {
+                let mut off = p.boost_off;
+                self.cpu_part(ui, e, |ui| {
+                    ui.add_enabled_ui(power.is_some() && busy.is_none(), |ui| {
+                        if switch_row(ui, Icon::Cool, "Turn Off CPU Boost", "Lowers Performance: Your PC can run less, but stays cooler. Only turn it on if your PC overheats", &mut off) {
+                            run.push((&Fix::Power(Item::BoostOff), off));
                         }
                     });
-                }
+                });
             }
-            1 => self.fine_tune(ui, e),
-            _ => self.windows_card(ui, e),
+            3 => self.rdp_speed_part(ui, e),
+            4 => self.windows_card(ui, e),
+            _ => costs_part(ui),
         }
-        self.perf_tab = section;
         let power_items: Vec<(Item, bool)> = run.iter().filter_map(|(f, on)| if let Fix::Power(it) = f { Some((*it, *on)) } else { None }).collect();
         for (f, on) in &run {
             match f {
                 Fix::Trim => e.config.trim_minutes = if *on { 5 } else { 0 },
-                Fix::HelperCores => e.config.helper_cores = if *on { 2.min(cores.saturating_sub(2)) } else { 0 },
                 Fix::Light => e.lighten(*on),
                 Fix::Power(_) => {}
             }
@@ -70,9 +82,7 @@ impl App {
         }
     }
 
-    /// The settings to fine-tune: RAM and restarts, then what Roblox may use.
-    fn fine_tune(&mut self, ui: &mut Ui, e: &mut Engine) {
-        let cores = e.cores as u32;
+    fn ram_part(&mut self, ui: &mut Ui, e: &mut Engine) {
         let trim_note = match e.last_trim_freed {
             Some(f) => {
                 let ago = match e.last_trim.elapsed().as_secs() / 60 { 0 => "just now".to_string(), 1 => "a minute ago".into(), m => format!("{m} min ago") };
@@ -125,16 +135,89 @@ impl App {
                 }
             });
         });
-        card(ui, "Limit Roblox", &format!("Leaves more for the rest of your PC. This PC has {} cores, {cores} threads", e.physical_cores), |ui| {
+    }
+
+    /// `boost` draws the switch for CPU boost, which is one of Windows' own.
+    fn cpu_part(&mut self, ui: &mut Ui, e: &mut Engine, boost: impl FnOnce(&mut Ui)) {
+        let cores = e.cores as u32;
+        let threads = format!("This PC has {} cores, {cores} threads", e.physical_cores);
+        let off_or = |n: u32, f: &dyn Fn(u32) -> String| if n == 0 { "Off".to_string() } else { f(n) };
+        let c = &mut e.config;
+        card(ui, "CPU", &threads, |ui| {
             let list: Vec<(u32, String)> = [0, 1, 2, 3, 4, 6, 8].into_iter().filter(|n| *n <= cores).map(|n| (n, off_or(n, &|n| format!("{n} Each")))).collect();
             row(ui, Icon::Chip, "Cores For Each Roblox", "Counted in threads: on most PCs 2 are one real core. Each Roblox gets its own. Good with lots of Robloxes open, bad with one", |ui, id| { dropdown(ui, "cores", id, &mut c.cores_per_client, &list); });
             let list: Vec<(u32, String)> = [0, 2, 3].into_iter().filter(|n| *n < cores).map(|n| (n, off_or(n, &|n| format!("Last {n} Cores")))).collect();
             row(ui, Icon::Desktop, "Cores For RDPs And Macros", "Roblox can't use these cores. They're kept for RDPs and AutoHotkey",
                 |ui, id| { dropdown(ui, "helper-cores", id, &mut c.helper_cores, &list); });
+            row(ui, Icon::Window, "Max CPU For Each RDP", "Stops one RDP from hogging the CPU. Too low and alts freeze or disconnect. Empty for no limit", |ui, id| {
+                number_box(ui, id, &mut c.rdp_cpu_limit, 100, "%", "None");
+            });
+            boost(ui);
+        });
+        card(ui, "Internet", "", |ui| {
             row(ui, Icon::Upload, "Limit Roblox's Upload Speed", "Too low makes Roblox lag. Only for slow internet. Empty for no limit", |ui, id| {
                 number_box(ui, id, &mut c.upload_kbps, 1_000_000, "kbit/s", "None");
             });
         });
+    }
+
+    /// Remote Desktop's own settings, for every RDP on this PC.
+    fn rdp_speed_part(&mut self, ui: &mut Ui, e: &mut Engine) {
+        let r = e.rdp.lock().unwrap().clone();
+        let busy = r.busy;
+        let mut change = None;
+        card(ui, "Graphics And Macros", "", |ui| {
+            ui.add_enabled_ui(busy.is_none(), |ui| {
+                let mut gpu = r.gpu;
+                if switch_row(ui, Icon::Gauge, "Use The Graphics Card In RDPs", "Lets Roblox in your alts draw on your graphics card. Try it with one alt first, and turn it off if alts crash or show glitches. Restart the PC to use it", &mut gpu) {
+                    change = Some((crate::rdp::Setting::Gpu, gpu.then_some(1)));
+                }
+                let mut keep = r.keep_minimized;
+                if switch_row(ui, Icon::Window, "Keep Minimized RDPs Running", "Only for RDPs opened outside Potato: macros keep working while minimized, even though the taskbar preview looks frozen. Open them again to use it", &mut keep) {
+                    change = Some((crate::rdp::Setting::KeepMinimized, keep.then_some(2)));
+                }
+            });
+        });
+        card(ui, "Fix Lag And Crashes", "Only turn on what you need", |ui| {
+            ui.add_enabled_ui(busy.is_none(), |ui| {
+                let mut tcp = r.tcp_only;
+                if switch_row(ui, Icon::Plug, "Use TCP Instead Of UDP", "Fixes RDPs that freeze, lag or go black for a few seconds", &mut tcp) {
+                    change = Some((crate::rdp::Setting::TcpOnly, tcp.then_some(1)));
+                }
+                let mut old = r.old_driver;
+                if switch_row(ui, Icon::Wrench, "Use The Older RDP Display Driver", "Can fix RDPs that crash or freeze with 3 or more open. Leave it off if yours are fine. Restart the PC to use it", &mut old) {
+                    change = Some((crate::rdp::Setting::OldDriver, old.then_some(0)));
+                }
+            });
+        });
+        card(ui, "Picture", "", |ui| {
+            ui.add_enabled_ui(busy.is_none(), |ui| {
+                let mut fps = r.fps60;
+                if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Lowers Performance: Every RDP uses more CPU. Windows caps them at 30 FPS, and 60 looks smoother. Restart the PC to use it", &mut fps) {
+                    change = Some((crate::rdp::Setting::Fps60, fps.then_some(15)));
+                }
+                row(ui, Icon::Picture, "Picture Quality", "How sharp your RDPs look. Barely changes CPU use", |ui, id| {
+                    let mut q = r.quality;
+                    let options = [(None, "Windows Default".to_string()), (Some(4), "Low".into()), (Some(3), "Medium".into()), (Some(2), "High".into()), (Some(1), "Lossless".into())];
+                    if dropdown(ui, "rdp-quality", id, &mut q, &options) {
+                        change = Some((crate::rdp::Setting::Quality, q));
+                    }
+                });
+                row(ui, Icon::Zip, "Compression", "Barely matters: your RDPs never leave this PC", |ui, id| {
+                    let mut c = r.compression;
+                    let options = [(None, "Windows Default".to_string()), (Some(0), "Off".into()), (Some(1), "Less Memory".into()), (Some(2), "Balanced".into()), (Some(3), "Less Bandwidth".into())];
+                    if dropdown(ui, "rdp-compression", id, &mut c, &options) {
+                        change = Some((crate::rdp::Setting::Compression, c));
+                    }
+                });
+            });
+        });
+        if let Some((setting, value)) = change {
+            let alts = r.accounts.clone();
+            use crate::rdp::Setting::{Fps60, Gpu, OldDriver};
+            let busy = if matches!(setting, Fps60 | Gpu | OldDriver) { "driver" } else { "setting" };
+            engine::refresh_rdp(e.rdp.clone(), Some(busy), move || crate::rdp::set(setting, value, &alts));
+        }
     }
 
     /// Stopping updates and Windows' own clean-up tools, in one card.
@@ -163,4 +246,24 @@ impl App {
             crate::system::launch("https://www.oo-software.com/en/shutup10");
         }
     }
+}
+
+/// The numbers are from docs/benchmarks.md and our own test PC. Nothing goes here that wasn't measured.
+fn costs_part(ui: &mut Ui) {
+    card(ui, "What Alts Cost", "CPU for each alt, 100% is one core", |ui| {
+        cost_row(ui, Icon::Hide, "Hidden", "You're on another page, Potato is minimized, or you clicked Hide Previews", "About 2%");
+        cost_row(ui, Icon::Picture, "Small Preview", "Its live picture is showing on the Overview", "About 4%");
+        cost_row(ui, Icon::Desktop, "Playing It", "It fills Potato's window. Click Back when you're done with it", "About 60%");
+        cost_row(ui, Icon::Gauge, "Potato Itself", "Minimized, for all your alts together", "About 1%");
+    });
+    card(ui, "What Settings Save", "", |ui| {
+        cost_row(ui, Icon::Video, "A Lower FPS Cap", "Saves the most. Bee Swarm used 60% of a core at 5 FPS and 110% at 10 FPS. Set it for each account under Accounts", "Up To Half");
+        cost_row(ui, Icon::Hide, "Hide Previews", "On the Overview. The more alts you have open, the more it saves", "2% Per Alt");
+        cost_row(ui, Icon::Apps, "Lighter RDPs", "Less RAM for Windows itself in each alt", "190 MB Per Alt");
+        cost_row(ui, Icon::Ram, "Free PC RAM", "One click with Bee Swarm open. Programs take some of it back", "About 1.5 GB");
+        cost_row(ui, Icon::Zip, "Picture Quality And Compression", "Change how RDPs look, not how much CPU they use", "Nothing");
+        cost_row(ui, Icon::Gauge, "Use The Graphics Card In RDPs", "Should help Roblox in your alts, but we haven't measured it", "Not Measured");
+    });
+    ui.add_space(4.0);
+    ui.label(small("This doesn't count Roblox itself, except for the FPS cap. Our test PC has no graphics card and its picture never stops moving, so your numbers will be different."));
 }

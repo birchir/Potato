@@ -28,6 +28,7 @@ Never draws anything.
 | Free RAM, CPU limits, restart Roblox | Overview, Accounts | `cargo test --lib`; the effect only shows on Windows |
 | Restart into the same server | Overview | `cargo test --lib` (rejoin) |
 | Lighter RDPs | Performance | `cargo test --lib` (light); the effect only shows on Windows |
+| What things cost | Performance | window test; the numbers come from `docs/benchmarks.md` |
 | Remote Desktop accounts and repair | RDPs | `cargo test --lib` (rdp) |
 | Play alts inside Potato, fewer pictures when hidden | Overview | `cargo test --lib` (relay, stage), window test; the picture only shows on Windows |
 | Fix Frozen Alts | RDPs | `cargo test --lib` (watch) |

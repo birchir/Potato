@@ -95,7 +95,7 @@ mod imp {
     const TS_CLIENT: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\Client";
 
     /// The usual fix for laggy RDPs on one PC: medium picture quality (3, not 2: 2 is High in TerminalServer.admx),
-    /// balanced compression, and TCP only (UDP stutters on a connection to itself). The RDPs page's Lag And Picture
+    /// balanced compression, and TCP only (UDP stutters on a connection to itself). The Performance page's RDP Speed
     /// card sets the same values one by one; `rdp::writes` is where they live. Undo clears them.
     fn set_smooth_rdp(on: bool) -> bool {
         let _ = system::run("reg", &["delete", TS, "/v", "SelectNetworkDetect", "/f"]);

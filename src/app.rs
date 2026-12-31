@@ -59,6 +59,10 @@ const LARGE: u32 = 480;
 const SIDE: f32 = 224.0;
 const SLIM: f32 = 64.0;
 
+/// The parts of the two big pages. All of them are in the side menu, under their page.
+const RDP_PARTS: [&str; 3] = ["Alts", "Private Servers", "Multiple RDPs"];
+const PERF_PARTS: [&str; 6] = ["Optimize", "RAM And Restarts", "CPU", "RDP Speed", "Windows", "What Things Cost"];
+
 pub struct App {
     engine: Arc<Mutex<Engine>>,
     page: Page,
@@ -260,7 +264,7 @@ impl eframe::App for App {
             }
         }
         self.stage.own_windows(e.config.own_windows);
-        let page_before = self.page.clone();
+        let page_before = (self.page.clone(), self.rdp_tab, self.perf_tab);
         ui.input(|i| {   // Ctrl+1 to Ctrl+5: the pages, in the side menu's order
             use egui::Key::*;
             let pages = [(Num1, Page::Overview), (Num2, Page::Accounts), (Num3, Page::RemoteDesktop), (Num4, Page::Performance), (Num5, Page::Settings)];
@@ -289,7 +293,7 @@ impl eframe::App for App {
                 });
                 return;
             }
-            egui::ScrollArea::vertical().id_salt(("page", std::mem::discriminant(&self.page))).auto_shrink(false).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(("page", std::mem::discriminant(&self.page), self.rdp_tab, self.perf_tab)).auto_shrink(false).show(ui, |ui| {
                 self.paint_field(ui, ui.available_rect_before_wrap());
                 // the new page fades and rises in
                 let t = ((ui.input(|i| i.time) - self.page_at) as f32 / dur(0.18).max(0.001)).clamp(0.0, 1.0);
@@ -319,7 +323,7 @@ impl eframe::App for App {
                 });
             });
         });
-        if self.page != page_before {
+        if (self.page.clone(), self.rdp_tab, self.perf_tab) != page_before {
             self.page_at = ui.input(|i| i.time);
         }
         let rdp_msg = e.rdp.lock().unwrap().msg.take();
@@ -389,9 +393,32 @@ impl App {
             (Icon::Gauge, "Performance", Page::Performance, false),
             (Icon::Gear, "Settings", Page::Settings, false),
         ];
+        // every part of every page, or only the open page's when the window is too short for all of them
+        let parts = RDP_PARTS.len() + PERF_PARTS.len();
+        let all = inner.bottom() - 70.0 - ui.cursor().top() > pages.len() as f32 * 40.0 + parts as f32 * (NAV_PART + 2.0);
         for (i, (kind, name, page, alert)) in pages.into_iter().enumerate() {
-            if nav_item(ui, kind, name, here == page, alert).on_hover_text(if slim { format!("{name} (Ctrl+{})", i + 1) } else { format!("Ctrl+{}", i + 1) }).clicked() {
-                self.page = page;
+            let parts: &[&str] = match page {
+                Page::RemoteDesktop => &RDP_PARTS,
+                Page::Performance => &PERF_PARTS,
+                _ => &[],
+            };
+            let open = here == page;
+            let clicked = nav_item(ui, kind, name, open && (slim || parts.is_empty()), alert).on_hover_text(if slim { format!("{name} (Ctrl+{})", i + 1) } else { format!("Ctrl+{}", i + 1) }).clicked();
+            if clicked {
+                self.page = page.clone();
+            }
+            if slim || !(all || open) {
+                continue;
+            }
+            for (n, part) in parts.iter().enumerate() {
+                let at = if page == Page::RemoteDesktop { &mut self.rdp_tab } else { &mut self.perf_tab };
+                if clicked {
+                    *at = 0;
+                }
+                if nav_part(ui, part, open && *at == n).clicked() {
+                    *at = n;
+                    self.page = page.clone();
+                }
             }
         }
         if !slim && !e.profiles.is_empty() {
@@ -427,6 +454,13 @@ impl App {
         }
         if resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
             self.page = Page::Account(me.sid.clone());
+        }
+    }
+
+    /// The open page's parts, over its cards, in a window too narrow for the side menu to name them.
+    fn parts(&mut self, ui: &mut Ui, names: &[&str]) {
+        if ui.ctx().content_rect().width() < 1060.0 {
+            tabs(ui, if self.page == Page::RemoteDesktop { &mut self.rdp_tab } else { &mut self.perf_tab }, names);
         }
     }
 

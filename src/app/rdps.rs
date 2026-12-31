@@ -67,13 +67,18 @@ impl App {
         let busy = r.busy;
         let (mut patch, mut undo, mut add, mut open, mut show, mut open_all, mut restart) = (false, false, false, None, None, false, false);
         let (mut startup, mut shortcut, mut wide, mut remove, mut tidy) = (None, None, None, None, None);
-        let (mut change, mut expire, mut repair) = (None, false, false);
+        let (mut hide, mut expire, mut repair) = (None, false, false);
         let armed = self.confirm_remove.as_ref().filter(|(_, t)| t.elapsed() < Duration::from_secs(4)).map(|(n, _)| n.clone());
         let ram_gb = (e.memory.1 as f64 / (1u64 << 30) as f64 * 10.0).round() / 10.0;   // what Task Manager shows: 7.99 is 8.0 GB
         let (by_cpu, by_ram) = crate::rdp::capacity(e.physical_cores, e.cores, ram_gb);
         let can = by_cpu.min(by_ram);
         let open_now = self.wins.iter().filter(|w| matches!(w.kind, Kind::Rdp(_))).count();
-        page_head(ui, "RDPs", "Every alt in its own Windows login, all at once", |ui| {
+        let (title, about) = match self.rdp_tab {
+            1 => ("Private Servers", "Send each alt to a server with one click"),
+            2 => ("Multiple RDPs", "Lets all your alts be signed in at once, and fixes RDPs that won't connect"),
+            _ => ("RDPs", "Every alt in its own Windows login, all at once"),
+        };
+        page_head(ui, title, about, |ui| {
             if self.rdp_tab == 0 {
                 if button(ui, Some(Icon::Plus), "New Alt", false, true).on_hover_text("Makes a Windows account for an alt, or adds one you already have").clicked() {
                     self.adding = !self.adding;
@@ -88,7 +93,7 @@ impl App {
                 }
             }
         });
-        tabs(ui, &mut self.rdp_tab, &["Alts", "Private Servers", "Multiple RDPs", "Lag And Picture"]);
+        self.parts(ui, &RDP_PARTS);
         if self.rdp_tab == 0 {
             let limit = if by_ram <= by_cpu { format!("RAM, {ram_gb:.0} GB") } else { format!("CPU, {} threads", e.cores) };
             let mut items = vec![("This PC Can Run", format!("About {can} at once")), ("Open Now", format!("{open_now} of {}", r.accounts.len())), ("Limited By", limit)];
@@ -186,6 +191,12 @@ impl App {
             card(ui, "Alt Windows", "", |ui| {
                 switch_row(ui, Icon::Restart, "Fix Frozen Alts", "Connects an alt again when it stops responding, and restarts it if that doesn't help. Turn on Rejoin After A Crash too and its Roblox comes back by itself", &mut e.config.fix_frozen);
                 switch_row(ui, Icon::Window, "Open Alts In Their Own Windows", "Lowers Performance: A normal window for each alt instead of playing them inside Potato. Every picture is drawn all the time", &mut e.config.own_windows);
+                ui.add_enabled_ui(busy.is_none(), |ui| {
+                    let mut on = r.hide_alts;
+                    if switch_row(ui, Icon::Hide, "Hide Alts On The Sign-In Screen", "Your alts stop showing when Windows starts. They still open in RDP, and you're never hidden", &mut on) {
+                        hide = Some(on);
+                    }
+                });
             });
         }
         if self.rdp_tab == 1 {
@@ -209,7 +220,6 @@ impl App {
                     ui.add_enabled_ui(busy.is_none(), |ui| undo = action(ui, if busy == Some("undo") { "Turning Off" } else { "Turn Off" }, busy == Some("undo")).labelled_by(id).clicked());
                 }
             });
-            self.updates_row(ui, e);
             row(ui, Icon::Restart, "Restart The RDP Service", "Fixes alts that won't connect or are stuck on a black screen. Open RDPs disconnect for a moment, and Roblox keeps running", |ui, id| {
                 ui.add_enabled_ui(busy.is_none(), |ui| restart = action(ui, if busy == Some("restart") { "Restarting" } else { "Restart" }, busy == Some("restart")).labelled_by(id).clicked());
             });
@@ -221,53 +231,6 @@ impl App {
                     ui.add_enabled_ui(busy.is_none(), |ui| repair = primary(ui, if busy == Some("repair") { "Repairing" } else { "Repair" }).labelled_by(id).clicked());
                 });
             }
-            row(ui, Icon::Chip, "Max CPU For Each RDP", "Stops one RDP from hogging the CPU. Too low and alts freeze or disconnect. Empty for no limit", |ui, id| {
-                number_box(ui, id, &mut e.config.rdp_cpu_limit, 100, "%", "None");
-            });
-        });
-        }
-        if self.rdp_tab == 3 {
-        card(ui, "", "", |ui| {
-            ui.add_enabled_ui(busy.is_none(), |ui| {
-                let mut tcp = r.tcp_only;
-                if switch_row(ui, Icon::Plug, "Use TCP Instead Of UDP", "Fixes RDPs that freeze, lag or go black for a few seconds", &mut tcp) {
-                    change = Some((crate::rdp::Setting::TcpOnly, tcp.then_some(1)));
-                }
-                let mut fps = r.fps60;
-                if switch_row(ui, Icon::Video, "60 FPS In RDPs", "Lowers Performance: Every RDP uses more CPU. Windows caps them at 30 FPS, and 60 looks smoother. Restart the PC to use it", &mut fps) {
-                    change = Some((crate::rdp::Setting::Fps60, fps.then_some(15)));
-                }
-                let mut gpu = r.gpu;
-                if switch_row(ui, Icon::Gauge, "Use The Graphics Card In RDPs", "Lets Roblox in your alts draw on your graphics card. Try it with one alt first, and turn it off if alts crash or show glitches. Restart the PC to use it", &mut gpu) {
-                    change = Some((crate::rdp::Setting::Gpu, gpu.then_some(1)));
-                }
-                let mut old = r.old_driver;
-                if switch_row(ui, Icon::Wrench, "Use The Older RDP Display Driver", "Can fix RDPs that crash or freeze with 3 or more open. Leave it off if yours are fine. Restart the PC to use it", &mut old) {
-                    change = Some((crate::rdp::Setting::OldDriver, old.then_some(0)));
-                }
-                let mut keep = r.keep_minimized;
-                if switch_row(ui, Icon::Window, "Keep Minimized RDPs Running", "Only for RDPs opened outside Potato: macros keep working while minimized, even though the taskbar preview looks frozen. Open them again to use it", &mut keep) {
-                    change = Some((crate::rdp::Setting::KeepMinimized, keep.then_some(2)));
-                }
-                row(ui, Icon::Picture, "Picture Quality", "How sharp your RDPs look. Barely changes CPU use", |ui, id| {
-                    let mut q = r.quality;
-                    let options = [(None, "Windows Default".to_string()), (Some(4), "Low".into()), (Some(3), "Medium".into()), (Some(2), "High".into()), (Some(1), "Lossless".into())];
-                    if dropdown(ui, "rdp-quality", id, &mut q, &options) {
-                        change = Some((crate::rdp::Setting::Quality, q));
-                    }
-                });
-                row(ui, Icon::Zip, "Compression", "Barely matters: your RDPs never leave this PC", |ui, id| {
-                    let mut c = r.compression;
-                    let options = [(None, "Windows Default".to_string()), (Some(0), "Off".into()), (Some(1), "Less Memory".into()), (Some(2), "Balanced".into()), (Some(3), "Less Bandwidth".into())];
-                    if dropdown(ui, "rdp-compression", id, &mut c, &options) {
-                        change = Some((crate::rdp::Setting::Compression, c));
-                    }
-                });
-                let mut hide = r.hide_alts;
-                if switch_row(ui, Icon::Hide, "Hide Alts On The Sign-In Screen", "Your alts stop showing when Windows starts. They still open in RDP, and you're never hidden", &mut hide) {
-                    change = Some((crate::rdp::Setting::HideAlts, hide.then_some(0)));
-                }
-            });
         });
         }
         if patch {
@@ -276,11 +239,9 @@ impl App {
         if restart {
             engine::refresh_rdp(e.rdp.clone(), Some("restart"), crate::rdp::restart_service);
         }
-        if let Some((setting, value)) = change {
+        if let Some(on) = hide {
             let alts = r.accounts.clone();
-            use crate::rdp::Setting::{Fps60, Gpu, OldDriver};
-            let busy = if matches!(setting, Fps60 | Gpu | OldDriver) { "driver" } else { "setting" };
-            engine::refresh_rdp(e.rdp.clone(), Some(busy), move || crate::rdp::set(setting, value, &alts));
+            engine::refresh_rdp(e.rdp.clone(), Some("setting"), move || crate::rdp::set(crate::rdp::Setting::HideAlts, on.then_some(0), &alts));
         }
         if expire {
             engine::refresh_rdp(e.rdp.clone(), Some("expire"), crate::rdp::never_expire);
