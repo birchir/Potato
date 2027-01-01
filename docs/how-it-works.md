@@ -26,7 +26,7 @@ What Potato changes on your PC, and how. The main page is the [README](../README
   followed), a private server from the link code in the command line it started with. The login ticket in that
   command line is never read out or stored. The helper then opens Roblox's own join link
   (`roblox://experiences/start?...`).
-- **CPU and memory:** `SetPriorityClass`, `SetProcessAffinityMask`, job-object CPU caps and Efficiency Mode on each
+- **CPU and memory:** `SetPriorityClass`, `SetProcessAffinityMask` and Efficiency Mode on each
   client; `EmptyWorkingSet` and `NtSetSystemInformation` for memory; a Windows QoS policy for the upload cap.
 - **Updates:** the app checks GitHub's latest release every 10 minutes, downloads `Potato.exe`, checks it against the
   release's SHA-256 and restarts into it.

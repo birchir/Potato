@@ -277,7 +277,6 @@ impl View {
                 }
                 _ if TUCKED.get() && (OWN.get() || !matches!(told, Some((Want::Hidden | Want::Preview | Want::Play { .. }, _)))) => (Place::Tucked, self.away()),
                 Some(_) if OWN.get() => (Place::Alone, [0; 4]),
-                Some((Want::Own, _)) => (Place::Alone, [0; 4]),
                 Some((Want::Play { owner, at }, _)) if !IsIconic(HWND(owner as *mut _)).as_bool() => {
                     let at = crate::preview_shared::no_bigger(at, self.size);
                     let mut p = POINT { x: at[0], y: at[1] };

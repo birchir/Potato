@@ -44,6 +44,7 @@ fn delete_icon(owner: isize) {
 /// Quit Potato with its tray icon taken away first. Settings are saved the moment they change.
 pub fn quit() -> ! {
     crate::fps::stop();
+    crate::balance::stop();
     delete_icon(ICON_OWNER.load(Ordering::Relaxed));
     std::process::exit(0)
 }

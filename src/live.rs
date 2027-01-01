@@ -52,7 +52,7 @@ pub fn start(share: Share) -> Live {
 }
 
 /// The share of the time between two readings (idle, all) that wasn't idle.
-fn busy(before: (u64, u64), now: (u64, u64)) -> f32 {
+pub fn busy(before: (u64, u64), now: (u64, u64)) -> f32 {
     let (idle, all) = (now.0.saturating_sub(before.0) as f32, now.1.saturating_sub(before.1) as f32);
     if all > 0.0 { (1.0 - idle / all).clamp(0.0, 1.0) } else { 0.0 }
 }

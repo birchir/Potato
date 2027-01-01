@@ -84,6 +84,10 @@ pub fn pids_of(_: &[&str]) -> Vec<u32> {
     Vec::new()
 }
 
+pub fn rdp_service_pid() -> Option<u32> {
+    None
+}
+
 pub fn trim_rdps(_: &[&str]) {}
 
 pub fn launch(_: &str) -> bool {
@@ -145,13 +149,6 @@ pub fn set_cpu(_: u32, _: &Cpu) -> bool {
     true
 }
 
-pub fn cpu_cap(_: u32, _: u32, job: &mut Option<isize>) -> bool {
-    *job = Some(1);
-    true
-}
-
-pub fn drop_job(_: isize) {}
-
 pub fn animations_on() -> bool {
     true
 }
@@ -171,6 +168,37 @@ pub fn clean_ram() -> bool {
 pub fn notify(_: &str) {}
 
 /// About 45% busy, up and down.
+pub struct Program {
+    pub key: crate::balance::Key,
+    pub parent: u32,
+    pub name: String,
+    pub cpu_time: u64,
+}
+
+pub fn programs() -> Vec<Program> {
+    Vec::new()
+}
+
+pub fn front_program() -> Option<u32> {
+    None
+}
+
+pub fn macro_programs() -> Vec<u32> {
+    Vec::new()
+}
+
+pub fn is_slowed(_: crate::balance::Key) -> bool {
+    false
+}
+
+pub fn slow_down(_: crate::balance::Key, _: bool) -> bool {
+    true
+}
+
+pub fn open_script(_: &str) -> bool {
+    true
+}
+
 pub fn cpu_times() -> (u64, u64) {
     let all = seconds() * 1e7;
     let busy = all * 0.45 + ((seconds() * 0.5).sin() * 0.16 + (seconds() * 1.7).sin() * 0.05 + (seconds() * 3.1).sin() * 0.02) * 1e7;

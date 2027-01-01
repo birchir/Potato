@@ -143,9 +143,7 @@ pub enum Icon {
     Trend = 0xE156,
     Exit = 0xE42A,
     Plug = 0xEB5A,
-    Zip = 0xE958,
     Open = 0xE5DE,
-    Cool = 0xE5AA,
     Brush = 0xE6F0,
     Apps = 0xE2F4,
     Plus = 0xE3D4,
@@ -524,10 +522,7 @@ pub fn lead_icon(ui: &mut Ui, kind: Icon, size: f32) {
 }
 
 /// What a setting does to the PC, shown as tags beside its name: a note starts with them ("Frees RAM: Restart The PC: ...").
-/// Lowers Performance is only for a setting that leaves the PC able to run less, or makes it or Potato use more CPU or
-/// RAM. A limit on Roblox never gets it: that frees the PC up.
-const TAGS: [(&str, Color32, Color32); 6] = [
-    ("Lowers Performance", BAD_TEXT, BAD),
+const TAGS: [(&str, Color32, Color32); 5] = [
     ("Raises Performance", LIVE, LIVE),
     ("Frees RAM", LIVE, LIVE),
     ("Frees CPU", LIVE, LIVE),
@@ -922,8 +917,8 @@ mod tests {
 
     #[test]
     fn notes_carry_tags_and_partners() {
-        let (tags, says, with) = read_note("Lowers Performance: Restart The PC: Smoother.\nWith FPS Cap: leave it off");
-        assert_eq!((tags.iter().map(|t| t.0).collect::<Vec<_>>(), says, with), (vec!["Lowers Performance", "Restart The PC"], "Smoother.", "With FPS Cap: leave it off"));
+        let (tags, says, with) = read_note("Frees RAM: Restart The PC: Smoother.\nWith FPS Cap: leave it off");
+        assert_eq!((tags.iter().map(|t| t.0).collect::<Vec<_>>(), says, with), (vec!["Frees RAM", "Restart The PC"], "Smoother.", "With FPS Cap: leave it off"));
         assert_eq!(read_note("Frees what isn't used").1, "Frees what isn't used");
     }
 

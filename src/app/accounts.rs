@@ -266,7 +266,7 @@ impl App {
             }
             split(ui);
             limits_title(ui);
-            row(ui, Icon::Video, "FPS Cap", "Frees CPU: The biggest saver there is. Empty for no cap. Some macros set their own, so set it there too.\nWith 60 FPS In RDPs: alts never show more than 30 FPS unless that's on, so 30 is enough", |ui, id| {
+            row(ui, Icon::Video, "FPS Cap", "Frees CPU: The biggest saver there is. Empty for no cap. Some macros set their own, so set it there too. Alts never show more than 30 FPS, so 30 is enough", |ui, id| {
                 let text = self.fps_text.entry(sid.to_string()).or_insert_with(|| a.plan.fps_cap.map_or(String::new(), |f| f.to_string()));
                 ui.label(RichText::new("FPS").color(FAINT));
                 let r = ui.add(egui::TextEdit::singleline(text).desired_width(64.0).hint_text("No Cap").align(egui::Align2::CENTER_CENTER)).labelled_by(id);

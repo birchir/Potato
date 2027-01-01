@@ -1,5 +1,4 @@
-//! Windows settings Potato changes on a button: the guides' High Performance plan, CPU boost off and Fast Startup
-//! off, and stopping Windows Update. They live in Windows, not in Potato's settings: Potato reads them from
+//! Windows settings Potato changes on a button: the guides' High Performance plan and Fast Startup off, and stopping Windows Update. They live in Windows, not in Potato's settings: Potato reads them from
 //! Windows and changes them only when you press Apply or Undo, and they stay as they are when Potato closes.
 //! (Stopping updates is the one Potato also keeps up: Windows turns its update service back on by itself.)
 
@@ -7,29 +6,23 @@
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct State {
     pub high_performance: bool,
-    pub boost_off: bool,
     pub fast_startup_off: bool,
     pub updates_off: bool,
-    pub smooth_rdp: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Item {
     HighPerformance,
-    BoostOff,
     FastStartupOff,
     UpdatesOff,
-    SmoothRdp,
 }
 
 impl Item {
     pub fn is_on(self, s: &State) -> bool {
         match self {
             Item::HighPerformance => s.high_performance,
-            Item::BoostOff => s.boost_off,
             Item::FastStartupOff => s.fast_startup_off,
             Item::UpdatesOff => s.updates_off,
-            Item::SmoothRdp => s.smooth_rdp,
         }
     }
 }
@@ -65,7 +58,7 @@ pub fn updates_are_off(query: &str) -> bool {
 }
 
 #[cfg(windows)]
-pub use imp::{apply, read, updates_off};
+pub use imp::{apply, boost_on, read, updates_off};
 
 #[cfg(windows)]
 mod imp {
@@ -81,28 +74,12 @@ mod imp {
     pub fn read() -> State {
         State {
             high_performance: is_high_performance(&out("powercfg", &["/getactivescheme"])),
-            boost_off: boost_is_off(&out("powercfg", &["/qh", "SCHEME_CURRENT", "SUB_PROCESSOR", "PERFBOOSTMODE"])).unwrap_or(false),
             fast_startup_off: reg_dword(&out("reg", &["query", POWER, "/v", "HiberbootEnabled"])) == Some(0),
             updates_off: updates_off(),
-            smooth_rdp: [(TS, "ImageQuality", 3), (TS, "MaxCompressionLevel", 2), (TS_CLIENT, "fClientDisableUDP", 1)]
-                .iter().all(|(k, v, want)| reg_dword(&out("reg", &["query", k, "/v", v])) == Some(*want)),
         }
     }
 
     const POWER: &str = r"HKLM\SYSTEM\CurrentControlSet\Control\Session Manager\Power";
-    /// Remote Desktop's own policies (what Group Policy's Remote Desktop Services pages set)
-    const TS: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services";
-    const TS_CLIENT: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services\Client";
-
-    /// The usual fix for laggy RDPs on one PC: medium picture quality (3, not 2: 2 is High in TerminalServer.admx),
-    /// balanced compression, and TCP only (UDP stutters on a connection to itself). The Performance page's RDP Speed
-    /// card sets the same values one by one; `rdp::writes` is where they live. Undo clears them.
-    fn set_smooth_rdp(on: bool) -> bool {
-        let _ = system::run("reg", &["delete", TS, "/v", "SelectNetworkDetect", "/f"]);
-        use crate::rdp::{Setting, set};
-        [(Setting::TcpOnly, 1), (Setting::Quality, 3), (Setting::Compression, 2)].iter()
-            .all(|(s, v)| set(*s, on.then_some(*v), &[]).is_ok())
-    }
 
     const WU: &str = r"HKLM\SYSTEM\CurrentControlSet\Services\wuauserv";
     const WU_POLICY: &str = r"HKLM\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU";
@@ -124,11 +101,13 @@ mod imp {
         }
     }
 
-    fn set_boost(off: bool) -> bool {
-        // the guide's "Attributes = 2": shows Processor performance boost mode in Power Options too
-        system::run("powercfg", &["-attributes", "SUB_PROCESSOR", "PERFBOOSTMODE", "-ATTRIB_HIDE"]);
-        let mode = if off { "0" } else { "2" };   // 2 is Aggressive, Windows' default
-        ["/setacvalueindex", "/setdcvalueindex"].iter().all(|set| system::run("powercfg", &[set, "SCHEME_CURRENT", "SUB_PROCESSOR", "PERFBOOSTMODE", mode]))
+    /// CPU boost back on in the plan in use, if something turned it off. Each plan has its own.
+    pub fn boost_on() -> bool {
+        if boost_is_off(&out("powercfg", &["/qh", "SCHEME_CURRENT", "SUB_PROCESSOR", "PERFBOOSTMODE"])) != Some(true) {
+            return true;
+        }
+        // 2 is Aggressive, Windows' default
+        ["/setacvalueindex", "/setdcvalueindex"].iter().all(|set| system::run("powercfg", &[set, "SCHEME_CURRENT", "SUB_PROCESSOR", "PERFBOOSTMODE", "2"]))
             && system::run("powercfg", &["/setactive", "SCHEME_CURRENT"])
     }
 
@@ -136,7 +115,6 @@ mod imp {
     pub fn apply(item: Item, on: bool) -> Result<(), String> {
         let ok = match item {
             Item::HighPerformance => {
-                let boost_off = read().boost_off;   // boost is a setting of each plan: carry it to the new one
                 const PLAN: &str = r#"
 $g = $env:POTATO_PLAN
 powercfg /setactive $g 2>$null
@@ -147,13 +125,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 "#;
                 // shortcut: Undo goes to Balanced, not whatever plan was on before; remember it if people use custom plans
-                system::powershell(PLAN, &[("POTATO_PLAN", if on { HIGH } else { BALANCED })]).is_ok() && (!boost_off || set_boost(true))
+                system::powershell(PLAN, &[("POTATO_PLAN", if on { HIGH } else { BALANCED })]).is_ok() && boost_on()
             }
-            Item::BoostOff => set_boost(on),
             Item::FastStartupOff => system::run("reg", &["add", POWER, "/v", "HiberbootEnabled",
                                                       "/t", "REG_DWORD", "/d", if on { "0" } else { "1" }, "/f"]),
             Item::UpdatesOff => set_updates(on),
-            Item::SmoothRdp => set_smooth_rdp(on),
         };
         if ok { Ok(()) } else { Err("Windows Didn't Take The Change".into()) }
     }
@@ -163,10 +139,14 @@ if ($LASTEXITCODE -ne 0) {
 #[cfg(not(windows))]
 mod imp {
     use super::*;
-    static NOW: std::sync::Mutex<State> = std::sync::Mutex::new(State { high_performance: false, boost_off: false, fast_startup_off: false, updates_off: false, smooth_rdp: false });
+    static NOW: std::sync::Mutex<State> = std::sync::Mutex::new(State { high_performance: false, fast_startup_off: false, updates_off: false });
 
     pub fn read() -> State {
         *NOW.lock().unwrap()
+    }
+
+    pub fn boost_on() -> bool {
+        true
     }
 
     pub fn updates_off() -> bool {
@@ -177,17 +157,15 @@ mod imp {
         let mut s = NOW.lock().unwrap();
         match item {
             Item::HighPerformance => s.high_performance = on,
-            Item::BoostOff => s.boost_off = on,
             Item::FastStartupOff => s.fast_startup_off = on,
             Item::UpdatesOff => s.updates_off = on,
-            Item::SmoothRdp => s.smooth_rdp = on,
         }
         Ok(())
     }
 }
 
 #[cfg(not(windows))]
-pub use imp::{apply, read, updates_off};
+pub use imp::{apply, boost_on, read, updates_off};
 
 #[cfg(test)]
 mod tests {

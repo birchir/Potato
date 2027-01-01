@@ -51,14 +51,11 @@ pub struct Rdp {
     pub listening: bool,
     /// the lag and picture settings below, as Windows has them now
     pub tcp_only: bool,
-    pub fps60: bool,
     pub gpu: bool,
     pub old_driver: bool,
-    pub keep_minimized: bool,
     pub hide_alts: bool,
-    /// Windows' ImageQuality / MaxCompressionLevel, None when left to Windows
+    /// Windows' ImageQuality, None when left to Windows
     pub quality: Option<u32>,
-    pub compression: Option<u32>,
 }
 
 /// Group Policy's Remote Desktop key: what `gpedit` writes, so Windows reads it without gpedit (Home has none).
@@ -74,7 +71,7 @@ const SIGN_IN_LIST: &str = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\
 pub enum Setting {
     /// "Select RDP transport protocols: Use only TCP" for this PC as host and as client
     TcpOnly,
-    /// DWMFRAMEINTERVAL 15: 60 FPS instead of 30. Never above 33 (Windows' default): at 50 and 66 no alt could sign in
+    /// Only cleared now, no longer offered. DWMFRAMEINTERVAL 15: 60 FPS instead of 30. Never above 33 (Windows' default): at 50 and 66 no alt could sign in
     /// any more on Windows 10 (VM, 2026-12-30), so a "lower FPS" option isn't possible this way
     Fps60,
     /// "Use hardware graphics adapters for all Remote Desktop Services sessions": programs in alts draw on the graphics
@@ -90,7 +87,7 @@ pub enum Setting {
     HideAlts,
     /// ImageQuality: 1 Lossless, 2 High, 3 Medium, 4 Low
     Quality,
-    /// MaxCompressionLevel: 0 Off, 1 Less Memory, 2 Balanced, 3 Less Bandwidth
+    /// Only cleared now, no longer offered. MaxCompressionLevel: 0 Off, 1 Less Memory, 2 Balanced, 3 Less Bandwidth
     Compression,
 }
 
@@ -211,11 +208,8 @@ $port = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Serve
 $pol = Get-ItemProperty 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\Terminal Services' -ErrorAction SilentlyContinue
 "TCPONLY=" + ($pol.SelectTransport -eq 1)
 "QUALITY=$($pol.ImageQuality)"
-"COMPRESSION=$($pol.MaxCompressionLevel)"
 "GPU=" + ($pol.bEnumerateHWBeforeSW -eq 1)
 "OLDDRIVER=" + ($null -ne $pol.fEnableWddmDriver -and $pol.fEnableWddmDriver -eq 0)
-"KEEPMIN=" + ((Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Terminal Server Client' -ErrorAction SilentlyContinue).RemoteDesktop_SuppressWhenMinimized -eq 2)
-"FPS60=" + ((Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations' -ErrorAction SilentlyContinue).DWMFRAMEINTERVAL -eq 15)
 $hk = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon\SpecialAccounts\UserList'
 $hidden = Get-ItemProperty $hk -ErrorAction SilentlyContinue
 $alts = @(Get-LocalGroupMember -SID S-1-5-32-555 | ForEach-Object { [pscustomobject]@{ n = $_.Name.Split('\')[-1]; local = "$($_.PrincipalSource)" -eq 'Local' } })
@@ -248,9 +242,9 @@ pub fn look() -> Rdp {
     let can_undo = wrapped || (patch == Patch::Patched
         && std::fs::read(original()).ok().and_then(|o| patched(&o)).is_some_and(|p| Some(p) == dll));
     Rdp { patch, accounts, can_undo, windows: tag("WINDOWS="), service: tag("SERVICE="), port: tag("PORT="),
-          listening: tag("LISTENING=").eq_ignore_ascii_case("true"), tcp_only: tag("TCPONLY=") == "True", fps60: tag("FPS60=") == "True",
-          gpu: tag("GPU=") == "True", old_driver: tag("OLDDRIVER=") == "True", keep_minimized: tag("KEEPMIN=") == "True",
-          hide_alts: tag("HIDEALTS=") == "True", quality: tag("QUALITY=").parse().ok(), compression: tag("COMPRESSION=").parse().ok(), ..Rdp::default() }
+          listening: tag("LISTENING=").eq_ignore_ascii_case("true"), tcp_only: tag("TCPONLY=") == "True",
+          gpu: tag("GPU=") == "True", old_driver: tag("OLDDRIVER=") == "True",
+          hide_alts: tag("HIDEALTS=") == "True", quality: tag("QUALITY=").parse().ok(), ..Rdp::default() }
 }
 
 /// Restart Remote Desktop so it loads its DLL again: open RDPs drop for a moment and reconnect, Roblox in them
@@ -700,8 +694,8 @@ mod tests {
         assert_eq!((r.service.as_str(), r.port.as_str(), r.listening), ("Running", "3389", true));
         assert!(r.windows.contains("build"));
         assert_eq!(r.accounts, ["Alt1", "Alt2"]);
-        assert!(r.tcp_only && !r.fps60 && !r.hide_alts);
-        assert_eq!((r.quality, r.compression), (Some(4), None));
+        assert!(r.tcp_only && !r.hide_alts);
+        assert_eq!(r.quality, Some(4));
     }
 
     #[test]

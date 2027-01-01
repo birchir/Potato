@@ -24,6 +24,7 @@ pub mod card;
 pub mod rdp;
 pub mod light;
 pub mod live;
+pub mod balance;
 #[cfg(windows)]
 pub mod fps;
 #[cfg(not(windows))]

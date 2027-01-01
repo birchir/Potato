@@ -82,7 +82,7 @@ pub fn names(taken: &[String], count: usize) -> Vec<String> {
 pub fn undo_windows(alts: &[String]) -> Result<(), String> {
     use crate::power::Item::*;
     let now = crate::power::read();
-    for item in [HighPerformance, BoostOff, FastStartupOff, UpdatesOff, SmoothRdp] {
+    for item in [HighPerformance, FastStartupOff, UpdatesOff] {
         if item.is_on(&now) {
             crate::power::apply(item, false)?;
         }
@@ -92,6 +92,13 @@ pub fn undo_windows(alts: &[String]) -> Result<(), String> {
         crate::rdp::undo()?;
     }
     Ok(())
+}
+
+/// What Potato up to 1.0.0 could set and no longer offers, because it only slowed things down: 60 FPS in RDPs
+/// and compression. True once both are cleared.
+pub fn drop_old_limits() -> bool {
+    use crate::rdp::{Setting, set};
+    [Setting::Fps60, Setting::Compression].into_iter().all(|s| set(s, None, &[]).is_ok())
 }
 
 /// Delete Potato itself: its startup entry, its folders and this exe, by a script that waits for Potato to close.

@@ -59,9 +59,8 @@ const LARGE: u32 = 480;
 const SIDE: f32 = 224.0;
 const SLIM: f32 = 64.0;
 
-/// The parts of the two big pages. All of them are in the side menu, under their page.
+/// The parts of the RDPs page, in the side menu under it.
 const RDP_PARTS: [&str; 3] = ["Alts", "Private Servers", "Multiple RDPs"];
-const PERF_PARTS: [&str; 6] = ["Optimize", "RAM And Restarts", "CPU", "RDP Speed", "Windows", "What Things Cost"];
 
 pub struct App {
     engine: Arc<Mutex<Engine>>,
@@ -119,9 +118,8 @@ pub struct App {
     parts: [Option<egui::TextureHandle>; 4],
     /// the graph on the Overview shows RAM instead of CPU
     graph_ram: bool,
-    /// the part of the RDPs and Performance pages showing
+    /// the part of the RDPs page showing
     rdp_tab: usize,
-    perf_tab: usize,
     /// the boxes for a new alt are open
     adding: bool,
     /// when the page last changed (the window's own clock), so the new one fades in
@@ -205,7 +203,6 @@ impl App {
             ],
             graph_ram: false,
             rdp_tab: 0,
-            perf_tab: 0,
             adding: false,
             page_at: 0.0,
             live: crate::live::start(share),
@@ -278,6 +275,7 @@ impl eframe::App for App {
         let accounts = e.rdp.lock().unwrap().accounts.clone();
         if self.wins_at.is_none_or(|t| t.elapsed() > Duration::from_secs(1)) {
             self.wins = crate::preview::windows(&accounts);
+            crate::preview::keep_order(&mut self.wins, &accounts);
             self.wins_at = Some(Instant::now());
         }
         self.avatars.load(ui.ctx(), e.profiles.iter().map(|p| (p.name.clone(), p.local.clone())));
@@ -292,8 +290,7 @@ impl eframe::App for App {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::OuterPosition(egui::pos2(((screen.x - size.x) / 2.0).max(0.0), 0.0)));
             }
         }
-        self.stage.own_windows(e.config.own_windows);
-        let page_before = (self.page.clone(), self.rdp_tab, self.perf_tab);
+        let page_before = (self.page.clone(), self.rdp_tab);
         ui.input(|i| {   // Ctrl+1 to Ctrl+5: the pages, in the side menu's order
             use egui::Key::*;
             let pages = [(Num1, Page::Overview), (Num2, Page::Accounts), (Num3, Page::RemoteDesktop), (Num4, Page::Performance), (Num5, Page::Settings)];
@@ -322,7 +319,7 @@ impl eframe::App for App {
                 });
                 return;
             }
-            egui::ScrollArea::vertical().id_salt(("page", std::mem::discriminant(&self.page), self.rdp_tab, self.perf_tab)).auto_shrink(false).show(ui, |ui| {
+            egui::ScrollArea::vertical().id_salt(("page", std::mem::discriminant(&self.page), self.rdp_tab)).auto_shrink(false).show(ui, |ui| {
                 self.paint_field(ui, ui.available_rect_before_wrap());
                 // the new page fades and rises in
                 let t = ((ui.input(|i| i.time) - self.page_at) as f32 / dur(0.18).max(0.001)).clamp(0.0, 1.0);
@@ -354,7 +351,7 @@ impl eframe::App for App {
         });
         self.password_window(ui, &mut e);
         self.keep_moving(ui.ctx(), &mut e);
-        if (self.page.clone(), self.rdp_tab, self.perf_tab) != page_before {
+        if (self.page.clone(), self.rdp_tab) != page_before {
             self.page_at = ui.input(|i| i.time);
         }
         let rdp_msg = e.rdp.lock().unwrap().msg.take();
@@ -425,14 +422,9 @@ impl App {
             (Icon::Gear, "Settings", Page::Settings, false),
         ];
         // every part of every page, or only the open page's when the window is too short for all of them
-        let parts = RDP_PARTS.len() + PERF_PARTS.len();
-        let all = inner.bottom() - 70.0 - ui.cursor().top() > pages.len() as f32 * 40.0 + parts as f32 * (NAV_PART + 2.0);
+        let all = inner.bottom() - 70.0 - ui.cursor().top() > pages.len() as f32 * 40.0 + RDP_PARTS.len() as f32 * (NAV_PART + 2.0);
         for (i, (kind, name, page, alert)) in pages.into_iter().enumerate() {
-            let parts: &[&str] = match page {
-                Page::RemoteDesktop => &RDP_PARTS,
-                Page::Performance => &PERF_PARTS,
-                _ => &[],
-            };
+            let parts: &[&str] = if page == Page::RemoteDesktop { &RDP_PARTS } else { &[] };
             let open = here == page;
             let clicked = nav_item(ui, kind, name, open && (slim || parts.is_empty()), alert).on_hover_text(if slim { format!("{name} (Ctrl+{})", i + 1) } else { format!("Ctrl+{}", i + 1) }).clicked();
             if clicked {
@@ -442,12 +434,11 @@ impl App {
                 continue;
             }
             for (n, part) in parts.iter().enumerate() {
-                let at = if page == Page::RemoteDesktop { &mut self.rdp_tab } else { &mut self.perf_tab };
                 if clicked {
-                    *at = 0;
+                    self.rdp_tab = 0;
                 }
-                if nav_part(ui, part, open && *at == n).clicked() {
-                    *at = n;
+                if nav_part(ui, part, open && self.rdp_tab == n).clicked() {
+                    self.rdp_tab = n;
                     self.page = page.clone();
                 }
             }
@@ -492,7 +483,7 @@ impl App {
     /// The open page's parts, over its cards, in a window too narrow for the side menu to name them.
     fn parts(&mut self, ui: &mut Ui, names: &[&str]) {
         if ui.ctx().content_rect().width() < 1060.0 {
-            tabs(ui, if self.page == Page::RemoteDesktop { &mut self.rdp_tab } else { &mut self.perf_tab }, names);
+            tabs(ui, &mut self.rdp_tab, names);
         }
     }
 
@@ -642,12 +633,11 @@ fn limits_title(ui: &mut Ui) {
     ui.label(small("These slow this Roblox down to leave more for the rest of your PC"));
 }
 
-/// The CPU settings of a Windows account or of one Roblox account.
+/// The CPU settings of a Windows account.
 fn cpu_rows(ui: &mut Ui, a: &mut crate::config::Account) {
-    row(ui, Icon::Trend, "Priority", "Lower and Low make Roblox wait for the rest of your PC.\nWith Max CPU: Priority only matters when the CPU is full, Max CPU always holds", |ui, id| {
+    row(ui, Icon::Trend, "Priority", "Lower and Low make Roblox wait for the rest of your PC", |ui, id| {
         segmented(ui, id, &mut a.priority, &Priority::ALL.map(|p| (p, p.label())));
     });
-    row(ui, Icon::Chip, "Max CPU", "Frees CPU: The most of your PC's CPU Roblox can use. Empty for no limit.\nWith FPS Cap: lower the FPS cap first. It saves CPU without making Roblox stutter", |ui, id| number_box(ui, id, &mut a.cpu_limit, 100, "%", "None"));
     switch_row(ui, Icon::Leaf, "Efficiency Mode", "Frees CPU: Windows 11 runs Roblox slower to save CPU. Best for alts", &mut a.efficiency);
     if crate::system::windows_11() {
         switch_row(ui, Icon::Gauge, "Fewer Wake-Ups", "Frees CPU: Stops Roblox waking your CPU hundreds of times a second. Can make its FPS uneven, so try it on one macro alt first", &mut a.fewer_wakeups);

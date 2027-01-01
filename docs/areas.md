@@ -14,6 +14,7 @@ Never draws anything.
 - `engine.rs`: runs everything every two seconds and holds what the window shows.
 - `config.rs`: saved settings. `tweaks.rs`: graphics presets and Fast Flags. `files.rs`: writes them into Roblox.
 - `rdp.rs`: Remote Desktop accounts. `light.rs`: what an alt's own Windows runs. `power.rs`: the Windows switches. `rejoin.rs`: restarting into the same server.
+- `balance.rs`: slows down programs hogging a full CPU.
 - `viewer.rs`: one alt's window, a process of its own. `relay.rs`: how often its picture is read. `stage.rs`: which alt is played, shown small or hidden. `watch.rs`: when an alt counts as frozen.
 - `setup.rs`: the restore point, Roblox in new alts, and Uninstall.
 - `report.rs`, `card.rs`: Discord reports. `live.rs`, `preview.rs`: live pictures. `fps.rs`: frames a second of every Roblox. `avatars.rs`: profile pictures.
@@ -25,7 +26,9 @@ Never draws anything.
 | Feature | Where | Proof |
 |---|---|---|
 | Lowest graphics, FPS cap, Ultra Low | Accounts, Performance | `cargo test --lib` (tweaks, files, config) |
-| Free RAM, CPU limits, restart Roblox | Overview, Accounts | `cargo test --lib`; the effect only shows on Windows |
+| Slow Down CPU Hogs | Performance | `cargo test --lib` (balance), window test; the effect only shows on Windows |
+| Remove Windows Bloat, BIOS Settings | Performance | window test; the script only opens on Windows |
+| Free RAM, CPU cores and priority, restart Roblox | Overview, Accounts | `cargo test --lib`; the effect only shows on Windows |
 | Restart into the same server | Overview | `cargo test --lib` (rejoin) |
 | Lighter RDPs | Performance | `cargo test --lib` (light); the effect only shows on Windows |
 | What things cost | Performance | window test; the numbers come from `docs/benchmarks.md` |

@@ -113,12 +113,10 @@ impl App {
         let (tiles, closed): (Vec<Tile>, Vec<Tile>) = tiles.into_iter().partition(|t| t.win.is_some());
         let mut act: Option<(&'static str, String)> = None;
         let (mut open, mut set_up, mut move_in, mut show) = (None, false, false, None);
-        let outside: Vec<(String, crate::preview::Win)> = if e.config.own_windows { Vec::new() } else {
-            self.wins.iter().filter(|w| w.outside).filter_map(|w| match &w.kind {
-                Kind::Rdp(n) if accounts.contains(n) => Some((n.clone(), w.clone())),
-                _ => None,
-            }).collect()
-        };
+        let outside: Vec<(String, crate::preview::Win)> = self.wins.iter().filter(|w| w.outside).filter_map(|w| match &w.kind {
+            Kind::Rdp(n) if accounts.contains(n) => Some((n.clone(), w.clone())),
+            _ => None,
+        }).collect();
         let mut hide = e.config.hide_previews;
         // pictures fill the row; each size has fewer across than the one below it, so all three always differ
         let (gap, avail) = (16.0, ui.available_width() - PAD * 2.0);

@@ -185,56 +185,54 @@ mod tests {
     }
 }
 
-/// CPU cores for each client when every client gets `per` cores of its own: client i takes the next `per`
-/// cores, wrapping around when there are more clients than cores. Bit n of a mask is logical core n.
-pub fn core_masks(clients: usize, cores: usize, per: usize) -> Vec<u64> {
-    let cores = cores.clamp(1, 64);
-    let per = per.clamp(1, cores);
-    (0..clients)
-        .map(|i| (0..per).fold(0u64, |m, k| m | 1 << ((i * per + k) % cores)))
-        .collect()
-}
-
-/// The guide's core split: the last `helpers` logical cores go to Remote Desktop windows and macros, the rest to
-/// Roblox. Returns (cores left for Roblox, the helpers' mask). Roblox always keeps at least one core.
-pub fn split_cores(cores: usize, helpers: usize) -> (usize, u64) {
+/// The guide's core affinity (General Optimization Guide): every Roblox shares the first logical cores, `per` for each
+/// RDP ("3 RDPs then assign 6"), and Remote Desktop and macros share the last `helpers`, so the two never meet.
+/// `rdps` counts the logins with Roblox open. Returns (Roblox's cores, the helpers' cores), None meaning every core.
+/// Bit n is logical core n.
+pub fn guide_cores(rdps: usize, cores: usize, per: usize, helpers: usize) -> (Option<u64>, Option<u64>) {
     let cores = cores.clamp(1, 64);
     let helpers = helpers.min(cores - 1);
-    (cores - helpers, (0..helpers).fold(0u64, |m, k| m | 1 << (cores - 1 - k)))
+    if rdps == 0 || (per == 0 && helpers == 0) {
+        return (None, None);
+    }
+    let left = cores - helpers;   // never 0: Roblox always keeps a core
+    let roblox = first_cores(if per == 0 { left } else { (rdps * per).min(left) });
+    (Some(roblox), (helpers > 0).then(|| first_cores(cores) & !first_cores(left)))
 }
 
 /// Every core in the first `n`.
-pub fn first_cores(n: usize) -> u64 {
+fn first_cores(n: usize) -> u64 {
     if n >= 64 { u64::MAX } else { (1u64 << n) - 1 }
 }
 
 #[cfg(test)]
 mod core_tests {
-    use super::{core_masks, first_cores, split_cores};
+    use super::guide_cores;
 
     #[test]
-    fn helpers_get_the_last_cores() {
-        assert_eq!(split_cores(8, 2), (6, 0b1100_0000));
-        assert_eq!(split_cores(8, 0), (8, 0));
-        assert_eq!(split_cores(2, 3), (1, 0b10), "Roblox keeps a core");
-        assert_eq!(first_cores(6), 0b11_1111);
-        assert_eq!(first_cores(64), u64::MAX);
+    fn three_rdps_get_six_logical_cores() {
+        assert_eq!(guide_cores(3, 16, 2, 2), (Some(0b11_1111), Some(0b1100_0000_0000_0000)), "the guide's own example: 0 to 5");
+        assert_eq!(guide_cores(1, 16, 2, 2).0, Some(0b11));
     }
 
     #[test]
-    fn each_client_gets_its_own_cores() {
-        assert_eq!(core_masks(3, 8, 2), vec![0b11, 0b1100, 0b110000]);
+    fn roblox_never_takes_the_cores_for_rdps_and_macros() {
+        for cores in 2..=64 {
+            for rdps in 1..=20 {
+                let (Some(roblox), Some(helpers)) = guide_cores(rdps, cores, 2, 2) else { panic!("both are set") };
+                assert!(roblox != 0 && helpers != 0 && roblox & helpers == 0, "{rdps} RDPs on {cores}");
+            }
+        }
+        assert_eq!(guide_cores(10, 8, 2, 2), (Some(0b11_1111), Some(0b1100_0000)), "more RDPs than fit: they share what's left");
     }
 
     #[test]
-    fn wraps_when_clients_outnumber_cores() {
-        assert_eq!(core_masks(5, 4, 1), vec![1, 2, 4, 8, 1]);
-        assert_eq!(core_masks(2, 3, 2), vec![0b011, 0b101]);
-    }
-
-    #[test]
-    fn never_asks_for_more_cores_than_exist() {
-        assert_eq!(core_masks(1, 4, 9), vec![0b1111]);
-        assert_eq!(core_masks(1, 128, 1), vec![1]);
+    fn off_or_no_rdp_leaves_every_core() {
+        assert_eq!(guide_cores(0, 16, 2, 2), (None, None));
+        assert_eq!(guide_cores(3, 16, 0, 0), (None, None));
+        assert_eq!(guide_cores(3, 16, 2, 0), (Some(0b11_1111), None));
+        assert_eq!(guide_cores(3, 8, 0, 2), (Some(0b11_1111), Some(0b1100_0000)));
+        assert_eq!(guide_cores(1, 1, 2, 2), (Some(1), None), "one core: nothing to split");
+        assert_eq!(guide_cores(40, 64, 2, 0).0, Some(u64::MAX));
     }
 }

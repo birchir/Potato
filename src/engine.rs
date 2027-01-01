@@ -11,7 +11,7 @@ use crate::files;
 use crate::helper::{self, Maximizer};
 use crate::rejoin;
 use crate::system::{self, Client, Cpu, Profile};
-use crate::tweaks::{core_masks, Plan};
+use crate::tweaks::Plan;
 use crate::version::Release;
 
 const TICK: Duration = Duration::from_secs(2);
@@ -25,7 +25,7 @@ const RELEASES: &str = "https://api.github.com/repos/birchir/potato/releases/lat
 
 /// Potato's settings file, readable by every Windows user (the helpers read it from their own sessions).
 /// What the guide puts on its own cores, apart from Roblox: Remote Desktop windows and AutoHotkey (every build of it).
-const HELPER_EXES: [&str; 7] = ["mstsc.exe", "AutoHotkey.exe", "AutoHotkey64.exe", "AutoHotkey32.exe", "AutoHotkeyU64.exe", "AutoHotkeyU32.exe", "AutoHotkeyA32.exe"];
+pub const HELPER_EXES: [&str; 7] = ["mstsc.exe", "AutoHotkey.exe", "AutoHotkey64.exe", "AutoHotkey32.exe", "AutoHotkeyU64.exe", "AutoHotkeyU32.exe", "AutoHotkeyA32.exe"];
 
 pub fn config_path() -> PathBuf {
     let base = std::env::var_os("ProgramData").map(PathBuf::from).unwrap_or_else(std::env::temp_dir);
@@ -93,8 +93,6 @@ pub struct Engine {
     /// cores set on each Remote Desktop window and macro (None: every core)
     helper_set: HashMap<u32, Option<u64>>,
     cpu_seen: HashMap<u32, (u64, Instant)>,
-    /// each capped client's job and the cap it has
-    jobs: HashMap<u32, (u32, isize)>,
     /// clients Potato closed itself, so they don't count as crashes
     closed_by_us: HashSet<u32>,
     /// the last clients seen: PID -> account
@@ -172,7 +170,6 @@ impl Engine {
             cpu_set: HashMap::new(),
             helper_set: HashMap::new(),
             cpu_seen: HashMap::new(),
-            jobs: HashMap::new(),
             closed_by_us: HashSet::new(),
             last_clients: HashMap::new(),
             whereabouts: HashMap::new(),
@@ -220,7 +217,16 @@ impl Engine {
             std::thread::sleep(Duration::from_millis(500));
         });
         crate::fps::start();
-        std::thread::spawn(crate::setup::point_first);
+        crate::balance::start();
+        let old = std::fs::read_to_string(config_path()).is_ok_and(|t| t.contains("\"rdpCpuLimit\""));   // saved by 1.0.0 or older
+        let e = engine.clone();
+        std::thread::spawn(move || {
+            crate::setup::point_first();
+            crate::power::boost_on();
+            if old && crate::setup::drop_old_limits() {
+                e.lock().unwrap().changed();   // saved without the old settings, so this only happens once
+            }
+        });
         let me = engine.lock().unwrap().me.clone();
         std::thread::spawn(move || {
             let mut jobs = helper::SessionJobs::default();
@@ -261,6 +267,7 @@ impl Engine {
             return;
         }
         self.last_tick = Some(Instant::now());
+        crate::balance::set(self.config.slow_hogs);
         self.clients = system::clients();
         self.memory = system::memory();
         if self.config.light_rdps && self.last_light.is_none_or(|t| t.elapsed() >= LIGHT_EVERY) {
@@ -373,21 +380,18 @@ impl Engine {
         self.clients.retain(|c| !extra.contains(&c.pid));
     }
 
-    /// Priority, cores and Efficiency Mode for every client. Clients are taken oldest first, so each keeps
-    /// its cores while others open and close.
+    /// Priority, cores and Efficiency Mode for every client.
     fn apply_cpu(&mut self) {
-        let mut list: Vec<&Client> = self.clients.iter().collect();
-        list.sort_by_key(|c| (c.started, c.pid));
-        let (roblox_cores, helper_mask) = crate::tweaks::split_cores(self.cores, self.config.helper_cores as usize);
-        let masks = if self.config.cores_per_client > 0 {
-            Some(core_masks(list.len(), roblox_cores, self.config.cores_per_client as usize))
-        } else {
-            (helper_mask != 0).then(|| vec![crate::tweaks::first_cores(roblox_cores); list.len()])
-        };
+        // the guide is for RDPs: someone only playing at the PC itself keeps every core
+        let console = system::console_session();
+        let on: Vec<&Client> = self.clients.iter().filter(|c| self.config.account(&c.sid).on).collect();
+        let logins: HashSet<&str> = on.iter().map(|c| c.sid.as_str()).collect();
+        let rdps = if on.iter().any(|c| c.session != console) { logins.len() } else { 0 };
+        let (roblox_cores, helper_cores) = crate::tweaks::guide_cores(rdps, self.cores, self.config.cores_per_rdp as usize, self.config.helper_cores as usize);
         let untouched = (Priority::Normal, None, false, false);
-        for (i, c) in list.iter().enumerate() {
+        for c in &self.clients {
             let a = self.config.account(&c.sid);
-            let want = if a.on { (a.priority, masks.as_ref().map(|m| m[i]), a.efficiency, a.fewer_wakeups) } else { untouched };
+            let want = if a.on { (a.priority, roblox_cores, a.efficiency, a.fewer_wakeups) } else { untouched };
             let had = self.cpu_set.get(&c.pid).copied().unwrap_or(untouched);
             if want != had && system::set_cpu(c.pid, &Cpu { priority: want.0, cores: want.1, efficiency: want.2, fewer_wakeups: want.3 }) {
                 self.cpu_set.insert(c.pid, want);
@@ -395,42 +399,18 @@ impl Engine {
         }
         let pids: HashSet<u32> = self.clients.iter().map(|c| c.pid).collect();
         self.cpu_set.retain(|pid, _| pids.contains(pid));
-        // Remote Desktop windows and AutoHotkey macros on the cores Roblox doesn't use (the guide's core affinity)
+        // Remote Desktop (its windows and Windows' service for it) and AutoHotkey macros on the cores Roblox doesn't use (the guide's core affinity)
         // only looked for while a setting needs them: listing every program on the PC is most of what Potato itself costs
-        let helpers: Vec<u32> = if helper_mask == 0 && self.helper_set.is_empty() { Vec::new() } else {
-            system::pids_of(&HELPER_EXES).into_iter().chain(crate::preview::viewer_pids()).collect()
+        let helpers: Vec<u32> = if helper_cores.is_none() && self.helper_set.is_empty() { Vec::new() } else {
+            system::pids_of(&HELPER_EXES).into_iter().chain(crate::preview::viewer_pids()).chain(system::rdp_service_pid()).collect()
         };
         for &pid in &helpers {
-            let want = (helper_mask != 0).then_some(helper_mask);
-            if self.helper_set.get(&pid).copied().unwrap_or(None) != want
-                && system::set_cpu(pid, &Cpu { priority: Priority::Normal, cores: want, efficiency: false, fewer_wakeups: false }) {
-                self.helper_set.insert(pid, want);
+            if self.helper_set.get(&pid).copied().unwrap_or(None) != helper_cores
+                && system::set_cpu(pid, &Cpu { priority: Priority::Normal, cores: helper_cores, efficiency: false, fewer_wakeups: false }) {
+                self.helper_set.insert(pid, helper_cores);
             }
         }
         self.helper_set.retain(|pid, set| set.is_some() && helpers.contains(pid));
-        // hard CPU caps: a job per capped client or Remote Desktop window; a lifted cap goes back to 100%
-        let mut caps: Vec<(u32, u32)> = self.clients.iter().map(|c| {
-            let a = self.config.account(&c.sid);
-            (c.pid, if a.on { a.cpu_limit } else { 0 })
-        }).collect();
-        if self.config.rdp_cpu_limit > 0 || !self.jobs.is_empty() {
-            caps.extend(system::pids_of(&["mstsc.exe"]).into_iter().chain(crate::preview::viewer_pids()).map(|pid| (pid, self.config.rdp_cpu_limit)));
-        }
-        let pids: HashSet<u32> = caps.iter().map(|c| c.0).collect();
-        for &(pid, want) in &caps {
-            let had = self.jobs.get(&pid).map_or(0, |j| j.0);
-            if want == had || (want == 0 && had == 100) {
-                continue;
-            }
-            let mut job = self.jobs.get(&pid).map(|j| j.1);
-            if system::cpu_cap(pid, if want == 0 { 100 } else { want }, &mut job)
-                && let Some(j) = job {
-                self.jobs.insert(pid, (if want == 0 { 100 } else { want }, j));
-            }
-        }
-        for (_, j) in self.jobs.extract_if(|pid, _| !pids.contains(pid)) {
-            system::drop_job(j.1);
-        }
     }
 
     fn measure_cpu(&mut self) {
@@ -857,6 +837,13 @@ impl Engine {
         }
     }
 
+    /// The guide's debloat script in a window of its own, where the person picks what goes. Never without a restore point.
+    pub fn debloat(&mut self) {
+        self.note = if !crate::setup::restore_point() { "Couldn't Make A Restore Point, So The Script Didn't Open" }
+            else if system::open_script("irm https://debloat.raphi.re | iex") { "Made A Restore Point And Opened The Script" }
+            else { "Couldn't Open The Script" }.into();
+    }
+
     pub fn restore_point(&mut self) {
         self.note = if crate::setup::restore_point() { "Made A Restore Point" } else { "Couldn't Make A Restore Point" }.into();
     }
@@ -984,6 +971,7 @@ pub fn refresh_rdp(rdp: Arc<Mutex<crate::rdp::Rdp>>, busy: Option<&'static str>,
                 "remove" => "Removed The Alt",
                 "driver" => "Changed. Restart The PC To Use It",
                 "setting" => "Changed. Reconnect Your RDPs To Use It",
+                "recommended" => "Recommended Tweaks Are On. Restart The PC To Use Them All",
                 "light" => "Your RDPs Are Lighter. Sign Each Alt Out And In For All Of It",
                 "heavy" => "Lighter RDPs Is Off",
                 "expire" => "Every Account Now Never Expires",

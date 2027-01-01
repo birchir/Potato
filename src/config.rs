@@ -52,8 +52,6 @@ pub struct Account {
     pub multi_roblox: bool,
     /// silence the clients (the account's helper does it, in its own login)
     pub mute: bool,
-    /// hard CPU cap per client in percent of the whole PC (0 = off)
-    pub cpu_limit: u32,
     /// restart a client into its server once it uses more than this many MB (0 = off)
     pub ram_limit_mb: u32,
     /// reopen a crashed client in the server it was in
@@ -119,7 +117,6 @@ impl Default for Account {
             max_clients: 0,
             multi_roblox: false,
             mute: false,
-            cpu_limit: 0,
             ram_limit_mb: 0,
             rejoin_crashed: false,
         }
@@ -130,8 +127,8 @@ impl Default for Account {
 pub struct Config {
     /// by Windows account SID; accounts not listed get `Account::default()`
     pub accounts: BTreeMap<String, Account>,
-    /// logical cores each client gets to itself (0 = off: Windows decides)
-    pub cores_per_client: u32,
+    /// logical cores for each RDP, shared by every Roblox (0 = off: Windows decides)
+    pub cores_per_rdp: u32,
     /// the last logical cores kept for Remote Desktop windows and AutoHotkey macros, away from Roblox (0 = off)
     pub helper_cores: u32,
     /// trim every Roblox client this often (0 = off)
@@ -142,8 +139,6 @@ pub struct Config {
     pub restart_hours: u32,
     /// Roblox's upload speed limit in kbit/s (0 = none)
     pub upload_kbps: u32,
-    /// hard CPU cap for each Remote Desktop window, mstsc.exe, in percent (0 = none)
-    pub rdp_cpu_limit: u32,
     /// Windows' Remote Desktop file has been seen patched for several sessions, so a revert gets a warning
     pub rdp_patched: bool,
     /// keep Windows Update stopped: Potato turns its service off again whenever Windows turns it back on
@@ -156,10 +151,10 @@ pub struct Config {
     pub rdp_wide: Vec<String>,
     /// Remote Desktop accounts that open at 1920x1080 (full HD)
     pub rdp_full: Vec<String>,
+    /// programs hogging a full CPU wait behind Roblox (balance.rs)
+    pub slow_hogs: bool,
     /// Lighter RDPs (light.rs): alts' own Windows runs less, and its idle RAM is freed
     pub light_rdps: bool,
-    /// alts open in Windows' own Remote Desktop windows instead of inside Potato
-    pub own_windows: bool,
     /// the Overview shows no live pictures, so alts count as hidden there too
     pub hide_previews: bool,
     /// an alt that stops answering is connected again, then restarted (watch.rs)
@@ -194,8 +189,8 @@ impl Discord {
 impl Default for Config {
     fn default() -> Self {
         Config {
-            accounts: BTreeMap::new(), cores_per_client: 0, helper_cores: 0, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_cpu_limit: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(), rdp_full: Vec::new(), light_rdps: false,
-            own_windows: false, hide_previews: false, fix_frozen: true, servers: Vec::new(), server_of: BTreeMap::new(),
+            accounts: BTreeMap::new(), cores_per_rdp: 2, helper_cores: 2, trim_minutes: 5, clean_above: 0, restart_hours: 0, upload_kbps: 0, rdp_patched: false, block_updates: false, rdp_startup: Vec::new(), rdp_startup_user: String::new(), rdp_wide: Vec::new(), rdp_full: Vec::new(), slow_hogs: true, light_rdps: false,
+            hide_previews: false, fix_frozen: true, servers: Vec::new(), server_of: BTreeMap::new(),
             shutdown_at: String::new(), notify: true, discord: Discord { webhook: String::new(), screenshots: true },
         }
     }
@@ -255,12 +250,12 @@ impl Config {
         let accounts: serde_json::Map<String, Value> = self.accounts.iter().map(|(sid, a)| (sid.clone(), json!({
             "on": a.on, "lowestGraphics": a.plan.lowest_graphics, "fpsCap": a.plan.fps_cap, "ultraLow": a.plan.ultra_low,
             "maximized": a.plan.maximized, "priority": a.priority.key(), "efficiency": a.efficiency, "fewerWakeups": a.fewer_wakeups, "maxClients": a.max_clients, "multiRoblox": a.multi_roblox,
-            "mute": a.mute, "cpuLimit": a.cpu_limit, "ramLimitMb": a.ram_limit_mb, "rejoinCrashed": a.rejoin_crashed,
+            "mute": a.mute, "ramLimitMb": a.ram_limit_mb, "rejoinCrashed": a.rejoin_crashed,
         }))).collect();
         serde_json::to_string_pretty(&json!({
-            "accounts": accounts, "coresPerClient": self.cores_per_client, "helperCores": self.helper_cores, "trimMinutes": self.trim_minutes, "cleanAbove": self.clean_above,
-            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpCpuLimit": self.rdp_cpu_limit, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "rdpFull": self.rdp_full, "lightRdps": self.light_rdps, "shutdownAt": self.shutdown_at, "notify": self.notify,
-            "ownWindows": self.own_windows, "hidePreviews": self.hide_previews, "fixFrozen": self.fix_frozen, "serverOf": self.server_of,
+            "accounts": accounts, "coresPerRdp": self.cores_per_rdp, "coresForRdps": self.helper_cores, "trimMinutes": self.trim_minutes, "cleanAbove": self.clean_above,
+            "restartHours": self.restart_hours, "uploadKbps": self.upload_kbps, "rdpPatched": self.rdp_patched, "blockUpdates": self.block_updates, "rdpStartup": self.rdp_startup, "rdpStartupUser": self.rdp_startup_user, "rdpWide": self.rdp_wide, "rdpFull": self.rdp_full, "slowHogs": self.slow_hogs, "lightRdps": self.light_rdps, "shutdownAt": self.shutdown_at, "notify": self.notify,
+            "hidePreviews": self.hide_previews, "fixFrozen": self.fix_frozen, "serverOf": self.server_of,
             "servers": self.servers.iter().map(|(name, link)| json!({ "name": name, "link": link })).collect::<Vec<_>>(),
             "discord": { "webhook": self.discord.webhook, "screenshots": self.discord.screenshots },
         }))
@@ -290,28 +285,28 @@ impl Config {
                 max_clients: num(&a["maxClients"], 0),
                 multi_roblox: flag("multiRoblox", base.multi_roblox),
                 mute: flag("mute", base.mute),
-                cpu_limit: num(&a["cpuLimit"], 0).min(100),
                 ram_limit_mb: num(&a["ramLimitMb"], 0),
                 rejoin_crashed: flag("rejoinCrashed", base.rejoin_crashed),
             })
         }).collect()).unwrap_or_default();
+        // up to 1.0.0 both were off unless picked, under the older names: a picked number stays, off becomes the guide's 2
+        let cores = |now: &str, before: &str, guide: u32| num(&v[now], match num(&v[before], 0) { 0 => guide, picked => picked });
         Config {
             accounts,
-            cores_per_client: num(&v["coresPerClient"], d.cores_per_client),
-            helper_cores: num(&v["helperCores"], 0).min(4),
+            cores_per_rdp: cores("coresPerRdp", "coresPerClient", d.cores_per_rdp),
+            helper_cores: cores("coresForRdps", "helperCores", d.helper_cores).min(4),
             trim_minutes: num(&v["trimMinutes"], d.trim_minutes),
             clean_above: num(&v["cleanAbove"], d.clean_above),
             restart_hours: num(&v["restartHours"], d.restart_hours),
             upload_kbps: num(&v["uploadKbps"], d.upload_kbps),
-            rdp_cpu_limit: num(&v["rdpCpuLimit"], 0).min(100),
             rdp_patched: v["rdpPatched"].as_bool().unwrap_or(d.rdp_patched),
             block_updates: v["blockUpdates"].as_bool().unwrap_or(d.block_updates),
             rdp_startup: names(&v["rdpStartup"]),
             rdp_startup_user: v["rdpStartupUser"].as_str().unwrap_or_default().to_string(),
             rdp_wide: names(&v["rdpWide"]),
             rdp_full: names(&v["rdpFull"]),
+            slow_hogs: v["slowHogs"].as_bool().unwrap_or(d.slow_hogs),
             light_rdps: v["lightRdps"].as_bool().unwrap_or(d.light_rdps),
-            own_windows: v["ownWindows"].as_bool().unwrap_or(d.own_windows),
             hide_previews: v["hidePreviews"].as_bool().unwrap_or(d.hide_previews),
             fix_frozen: v["fixFrozen"].as_bool().unwrap_or(d.fix_frozen),
             servers: v["servers"].as_array().into_iter().flatten().filter_map(|s| Some((s["name"].as_str()?.to_string(), s["link"].as_str()?.to_string())))
@@ -456,12 +451,11 @@ mod tests {
 
     #[test]
     fn round_trips() {
-        let mut c = Config { cores_per_client: 2, helper_cores: 3, trim_minutes: 0, clean_above: 85, restart_hours: 6, upload_kbps: 512, rdp_cpu_limit: 80, rdp_patched: true, block_updates: true, rdp_startup: vec!["Alt1".into()], rdp_startup_user: "S-1-5-21-9".into(), rdp_wide: vec!["Alt2".into()], rdp_full: vec!["Alt3".into()],
+        let mut c = Config { cores_per_rdp: 2, helper_cores: 3, trim_minutes: 0, clean_above: 85, restart_hours: 6, upload_kbps: 512, rdp_patched: true, block_updates: true, rdp_startup: vec!["Alt1".into()], rdp_startup_user: "S-1-5-21-9".into(), rdp_wide: vec!["Alt2".into()], rdp_full: vec!["Alt3".into()],
                                 shutdown_at: "06:30".into(), notify: false, ..Config::default() };
         c.discord = Discord { webhook: "https://discord.com/api/webhooks/123/abc-DEF_9".into(), screenshots: false };
         c.account_mut("S-1-5-21-4").mute = true;
         c.account_mut("S-1-5-21-4").multi_roblox = true;
-        c.account_mut("S-1-5-21-4").cpu_limit = 25;
         c.account_mut("S-1-5-21-4").ram_limit_mb = 2500;
         c.account_mut("S-1-5-21-4").rejoin_crashed = true;
         c.account_mut("S-1-5-21-4").fewer_wakeups = true;
@@ -476,9 +470,9 @@ mod tests {
         assert_eq!((c.rdp_wide.len(), c.rdp_size("Alt2")), (0, (1920, 1080)));
         c.set_rdp_size("Alt2", (1366, 768));
         assert_eq!(c.rdp_size("Alt2"), (1366, 768));
-        c.light_rdps = true;
+        (c.light_rdps, c.slow_hogs) = (true, false);
         let c = Config::from_json(&c.to_json());
-        assert!(c.light_rdps);
+        assert!(c.light_rdps && !c.slow_hogs);
     }
 
     #[test]
@@ -498,6 +492,14 @@ mod tests {
         assert!(!Discord::valid_webhook("https://evil.example/api/webhooks/1/2"));
         assert!(!Discord::valid_webhook("https://discord.com/api/webhooks/1/2?x=<script>"));
         assert!(!Discord::valid_webhook("https://discord.com/api/webhooks/"));
+    }
+
+    #[test]
+    fn the_guides_cores_turn_on_once() {
+        let of = |t: &str| { let c = Config::from_json(t); (c.cores_per_rdp, c.helper_cores) };
+        assert_eq!(of(r#"{"coresPerClient": 0, "helperCores": 0}"#), (2, 2), "saved by 1.0.0, where off was the default");
+        assert_eq!(of(r#"{"coresPerClient": 3, "helperCores": 0}"#), (3, 2), "a picked number stays");
+        assert_eq!(of(r#"{"coresPerRdp": 0, "coresForRdps": 0}"#), (0, 0), "turned off stays off");
     }
 
     #[test]
@@ -525,6 +527,6 @@ mod tests {
         assert_eq!(c.server("Alt2"), None);
         c.drop_server("Farm");
         assert!(c.servers.is_empty() && c.server_of.is_empty());
-        assert!(Config::from_json("{}").fix_frozen && !Config::from_json("{}").own_windows);
+        assert!(Config::from_json("{}").fix_frozen);
     }
 }

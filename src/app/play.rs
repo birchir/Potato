@@ -19,7 +19,9 @@ impl App {
         }).collect();
         let mut names: Vec<String> = open.iter().map(|(n, _)| n.clone()).collect();
         if !names.iter().any(|n| n == name) {
-            names.push(name.into());   // still opening
+            names.push(name.into());   // still opening: already in its own place, so it doesn't jump once it's open
+            let accounts = &e.rdp.lock().unwrap().accounts;
+            names.sort_by_key(|n| crate::preview::place(n, accounts));
         }
         let link = open.iter().find(|(n, _)| n == name).and_then(|(_, l)| *l);
         let size = e.config.rdp_size(name);
@@ -51,7 +53,7 @@ impl App {
                         self.page = self.back.clone();
                     }
                 }
-                if link.is_some() && !e.config.own_windows && action(ui, "Move Out", false).on_hover_text("Gives this alt its own window. It stays connected and its Roblox keeps running, but it uses more CPU than inside Potato").clicked() {
+                if link.is_some() && action(ui, "Move Out", false).on_hover_text("Gives this alt its own window. It stays connected and its Roblox keeps running, but it uses more CPU than inside Potato").clicked() {
                     self.stage.out(name);
                     self.page = self.back.clone();
                 }

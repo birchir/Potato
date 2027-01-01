@@ -21,7 +21,8 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId};
 use windows::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX, OSVERSIONINFOW};
 use windows::Win32::System::Threading::{
-    BELOW_NORMAL_PRIORITY_CLASS, GetActiveProcessorCount, GetCurrentProcess, GetProcessTimes, IDLE_PRIORITY_CLASS,
+    BELOW_NORMAL_PRIORITY_CLASS, GetActiveProcessorCount, GetCurrentProcess, GetPriorityClass, GetProcessTimes, IDLE_PRIORITY_CLASS,
+    PROCESS_NAME_WIN32, QueryFullProcessImageNameW,
     NORMAL_PRIORITY_CLASS, PROCESS_TERMINATE, TerminateProcess,
     OpenProcess, OpenProcessToken, PROCESS_POWER_THROTTLING_EXECUTION_SPEED, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
     PROCESS_POWER_THROTTLING_STATE,
@@ -173,7 +174,7 @@ pub fn clients() -> Vec<Client> {
 
 /// Processes whose exe name starts with this (lowercase): a downloaded Potato may be "potato (1).exe".
 pub fn pids_starting(name: &str) -> Vec<u32> {
-    all_processes().into_iter().filter(|(_, exe)| exe.starts_with(name)).map(|(pid, _)| pid).collect()
+    all_processes().into_iter().filter(|(_, _, exe)| exe.starts_with(name)).map(|(pid, ..)| pid).collect()
 }
 
 /// Every running process with this exe name, in any session.
@@ -194,11 +195,120 @@ pub fn trim_rdps(exes: &[&str]) {
 
 /// Every running process with one of these exe names, in any session. One look at the PC's programs, however many names.
 pub fn pids_of(exes: &[&str]) -> Vec<u32> {
-    all_processes().into_iter().filter(|(_, name)| exes.iter().any(|x| name.eq_ignore_ascii_case(x))).map(|(pid, _)| pid).collect()
+    all_processes().into_iter().filter(|(_, _, name)| exes.iter().any(|x| name.eq_ignore_ascii_case(x))).map(|(pid, ..)| pid).collect()
 }
 
-/// Every process and its exe's name, lowercase.
-fn all_processes() -> Vec<(u32, String)> {
+/// The svchost.exe that runs Windows' Remote Desktop service.
+pub fn rdp_service_pid() -> Option<u32> {
+    use windows::Win32::System::Services::{CloseServiceHandle, OpenSCManagerW, OpenServiceW, QueryServiceStatusEx, SC_MANAGER_CONNECT, SC_STATUS_PROCESS_INFO, SERVICE_QUERY_STATUS, SERVICE_STATUS_PROCESS};
+    unsafe {
+        let manager = OpenSCManagerW(None, None, SC_MANAGER_CONNECT).ok()?;
+        let mut buf = [0u8; size_of::<SERVICE_STATUS_PROCESS>()];
+        let mut pid = None;
+        if let Ok(service) = OpenServiceW(manager, w!("TermService"), SERVICE_QUERY_STATUS) {
+            if QueryServiceStatusEx(service, SC_STATUS_PROCESS_INFO, Some(&mut buf), &mut 0).is_ok() {
+                pid = Some(buf.as_ptr().cast::<SERVICE_STATUS_PROCESS>().read_unaligned().dwProcessId).filter(|p| *p != 0);
+            }
+            let _ = CloseServiceHandle(service);
+        }
+        let _ = CloseServiceHandle(manager);
+        pid
+    }
+}
+
+/// A program as the CPU balancer sees it (balance.rs).
+pub struct Program {
+    pub key: crate::balance::Key,
+    pub parent: u32,
+    pub name: String,
+    /// CPU time used so far (100 ns units)
+    pub cpu_time: u64,
+}
+
+/// When a process started and the CPU time it used, both in 100 ns units.
+unsafe fn times(process: HANDLE) -> Option<(u64, u64)> {
+    let (mut created, mut exited, mut kernel, mut user) = (FILETIME::default(), FILETIME::default(), FILETIME::default(), FILETIME::default());
+    unsafe { GetProcessTimes(process, &mut created, &mut exited, &mut kernel, &mut user).ok()? };
+    let t = |f: FILETIME| (f.dwHighDateTime as u64) << 32 | f.dwLowDateTime as u64;
+    Some((t(created), t(kernel) + t(user)))
+}
+
+/// Every program in this login, and services. Other logins are alts: Roblox and its macros.
+pub fn programs() -> Vec<Program> {
+    let here = current_session();
+    all_processes().into_iter().filter_map(|(pid, parent, name)| {
+        let mut session = 0;
+        unsafe {
+            ProcessIdToSessionId(pid, &mut session).ok()?;
+            if session != 0 && session != here {
+                return None;
+            }
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+            let t = times(h);
+            let _ = CloseHandle(h);
+            let (started, cpu_time) = t?;
+            Some(Program { key: (pid, started), parent, name, cpu_time })
+        }
+    }).collect()
+}
+
+/// The program whose window is in front.
+pub fn front_program() -> Option<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut pid = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut pid)) };
+    (pid != 0).then_some(pid)
+}
+
+/// Programs that are AutoHotkey macros whatever their exe is called: each has a hidden window of this class.
+pub fn macro_programs() -> Vec<u32> {
+    use windows::Win32::UI::WindowsAndMessaging::{FindWindowExW, GetWindowThreadProcessId};
+    let mut out = Vec::new();
+    let mut last = None;
+    while let Ok(win) = unsafe { FindWindowExW(None, last, w!("AutoHotkey"), None) } {
+        let mut pid = 0;
+        unsafe { GetWindowThreadProcessId(win, Some(&mut pid)) };
+        out.push(pid);
+        last = Some(win);
+    }
+    out
+}
+
+pub fn is_slowed(key: crate::balance::Key) -> bool {
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, key.0) else { return false };
+        let yes = times(h).is_some_and(|t| t.0 == key.1) && GetPriorityClass(h) == BELOW_NORMAL_PRIORITY_CLASS.0;
+        let _ = CloseHandle(h);
+        yes
+    }
+}
+
+/// Put a program behind the others, or back to normal. Only one that is at normal is slowed and only one that is still
+/// slowed goes back, so a priority somebody picked stays. Windows' own programs are never touched.
+pub fn slow_down(key: crate::balance::Key, slow: bool) -> bool {
+    let (from, to) = if slow { (NORMAL_PRIORITY_CLASS, BELOW_NORMAL_PRIORITY_CLASS) } else { (BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS) };
+    unsafe {
+        let Ok(h) = OpenProcess(PROCESS_SET_INFORMATION | PROCESS_QUERY_LIMITED_INFORMATION, false, key.0) else { return false };
+        let mut path = [0u16; 1024];
+        let mut len = path.len() as u32;
+        let windows = std::env::var("SystemRoot").unwrap_or(r"C:\Windows".into()).to_lowercase() + "\\";
+        let ours = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, PWSTR(path.as_mut_ptr()), &mut len).is_ok()
+            && !String::from_utf16_lossy(&path[..len as usize]).to_lowercase().starts_with(&windows);
+        let ok = (ours || !slow) && times(h).is_some_and(|t| t.0 == key.1) && GetPriorityClass(h) == from.0 && SetPriorityClass(h, to).is_ok();
+        let _ = CloseHandle(h);
+        ok
+    }
+}
+
+/// A PowerShell window the person can see and use, running this.
+pub fn open_script(script: &str) -> bool {
+    use std::os::windows::process::CommandExt;
+    const NEW_CONSOLE: u32 = 0x10;
+    std::process::Command::new("powershell").args(["-NoProfile", "-NoExit", "-Command", script]).creation_flags(NEW_CONSOLE).spawn().is_ok()
+}
+
+/// Every process, the one that started it, and its exe's name, lowercase.
+fn all_processes() -> Vec<(u32, u32, String)> {
     let mut out = Vec::new();
     unsafe {
         let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
@@ -206,7 +316,7 @@ fn all_processes() -> Vec<(u32, String)> {
         let mut ok = Process32FirstW(snap, &mut e).is_ok();
         while ok {
             let len = e.szExeFile.iter().position(|&c| c == 0).unwrap_or(e.szExeFile.len());
-            out.push((e.th32ProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
+            out.push((e.th32ProcessID, e.th32ParentProcessID, String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase()));
             ok = Process32NextW(snap, &mut e).is_ok();
         }
         let _ = CloseHandle(snap);
@@ -270,47 +380,6 @@ unsafe fn owner(process: HANDLE) -> Option<(String, String)> {
 /// The Windows login session at the PC's own screen; every other session is someone connected over RDP.
 pub fn console_session() -> u32 {
     unsafe { WTSGetActiveConsoleSessionId() }
-}
-
-/// Hold a client to at most `percent` of the whole PC's CPU, through a Windows job object (100 lifts it).
-/// `job` keeps the client's job between calls; the first call makes it and puts the client in it.
-pub fn cpu_cap(pid: u32, percent: u32, job: &mut Option<isize>) -> bool {
-    use windows::Win32::System::JobObjects::{
-        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_CPU_RATE_CONTROL_ENABLE, JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
-        JOBOBJECT_CPU_RATE_CONTROL_INFORMATION, JobObjectCpuRateControlInformation, SetInformationJobObject,
-    };
-    unsafe {
-        let handle = match *job {
-            Some(h) => HANDLE(h as *mut c_void),
-            None => {
-                let Ok(j) = CreateJobObjectW(None, None) else { return false };
-                let Ok(p) = OpenProcess(PROCESS_SET_QUOTA | PROCESS_TERMINATE, false, pid) else {
-                    let _ = CloseHandle(j);
-                    return false;
-                };
-                let ok = AssignProcessToJobObject(j, p).is_ok();
-                let _ = CloseHandle(p);
-                if !ok {
-                    let _ = CloseHandle(j);
-                    return false;
-                }
-                *job = Some(j.0 as isize);
-                j
-            }
-        };
-        let mut info = JOBOBJECT_CPU_RATE_CONTROL_INFORMATION {
-            ControlFlags: JOB_OBJECT_CPU_RATE_CONTROL_ENABLE | JOB_OBJECT_CPU_RATE_CONTROL_HARD_CAP,
-            ..Default::default()
-        };
-        info.Anonymous.CpuRate = percent.clamp(1, 100) * 100;   // in 1/100 of a percent
-        SetInformationJobObject(handle, JobObjectCpuRateControlInformation, &info as *const _ as *const c_void,
-                                size_of::<JOBOBJECT_CPU_RATE_CONTROL_INFORMATION>() as u32).is_ok()
-    }
-}
-
-/// Let go of a client's job (when the client has closed).
-pub fn drop_job(job: isize) {
-    let _ = unsafe { CloseHandle(HANDLE(job as *mut c_void)) };
 }
 
 /// Windows' "Animation effects" setting (Settings, Accessibility, Visual effects).

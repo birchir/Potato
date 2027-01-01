@@ -38,6 +38,16 @@ pub fn rdp_account(title: &str, accounts: &[String]) -> Option<String> {
     accounts.iter().find(|n| parts.iter().any(|p| p.eq_ignore_ascii_case(n) || *p == crate::rdp::address(n))).cloned()
 }
 
+/// Where a name goes among the alts: the same order as the RDPs page, anything else after them.
+pub fn place(name: &str, accounts: &[String]) -> usize {
+    accounts.iter().position(|a| a == name).unwrap_or(accounts.len())
+}
+
+/// Windows lists the last clicked window first, so without this every list of alts shuffles with each click.
+pub fn keep_order(wins: &mut [Win], accounts: &[String]) {
+    wins.sort_by_key(|w| (match &w.kind { Kind::Rdp(n) => place(n, accounts), Kind::Roblox => usize::MAX }, w.hwnd));
+}
+
 /// What to call a Remote Desktop window no account matches: its title without Windows' " - Remote Desktop Connection".
 pub fn rdp_label(title: &str) -> String {
     let t = title.trim_end_matches(" - Remote Desktop Connection").trim();
@@ -92,6 +102,20 @@ mod tests {
         assert_eq!((d[1], d[3]), (150, 262));
         assert_eq!((s[1], s[3]), (384, 768));
         assert!(fit([0, 0, 400, 300], [0, 400, 2000, 2000], (1366, 768)).is_none());
+    }
+
+    #[test]
+    fn clicking_an_alt_never_moves_it() {
+        let accounts = ["Alt1", "Alt2", "Alt3"].map(String::from);
+        let win = |hwnd, kind| Win { hwnd, pid: 1, kind, minimized: false, outside: false, ours: false, link: None };
+        let rdp = |hwnd, n: &str| win(hwnd, Kind::Rdp(n.into()));
+        let all = [rdp(40, "Alt1"), rdp(30, "Alt2"), rdp(20, "Alt3"), rdp(10, "Other PC"), win(5, Kind::Roblox), win(6, Kind::Roblox)];
+        for clicked in 0..all.len() {
+            let mut wins = all.to_vec();
+            wins[..=clicked].rotate_right(1);   // what Windows does: the clicked one comes first
+            keep_order(&mut wins, &accounts);
+            assert_eq!(wins.iter().map(|w| w.hwnd).collect::<Vec<_>>(), [40, 30, 20, 10, 5, 6]);
+        }
     }
 
     #[test]

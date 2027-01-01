@@ -31,7 +31,7 @@ impl App {
         }
     }
 
-    /// Open alts, inside Potato unless the setting says otherwise. One alone is shown right away.
+    /// Open alts inside Potato. One alone is shown right away.
     pub(super) fn open_alts(&mut self, e: &mut Engine, names: Vec<String>) {
         for name in &names {
             if let Err(m) = crate::rdp::open(name, e.config.rdp_size(name)) {
@@ -41,9 +41,7 @@ impl App {
         }
         if let [name] = &names[..] {
             self.opened = Some((name.clone(), Instant::now()));
-            if !e.config.own_windows {
-                self.play(name.clone());
-            }
+            self.play(name.clone());
         }
     }
 
@@ -283,7 +281,6 @@ impl App {
         if self.rdp_tab == 0 {
             card(ui, "Alt Windows", "", |ui| {
                 switch_row(ui, Icon::Restart, "Fix Frozen Alts", "Connects an alt again when it stops responding, and restarts it if that doesn't help. \nWith Rejoin After A Crash: its Roblox comes back by itself too. If you use a reconnect script, only run one of the two", &mut e.config.fix_frozen);
-                switch_row(ui, Icon::Window, "Open Alts In Their Own Windows", "Lowers Performance: A normal window for each alt instead of playing them inside Potato. Every picture is drawn all the time.\nWith Hide Previews: previews only cost less for alts inside Potato", &mut e.config.own_windows);
                 ui.add_enabled_ui(busy.is_none(), |ui| {
                     let mut on = r.hide_alts;
                     if switch_row(ui, Icon::Hide, "Hide Alts On The Sign-In Screen", "Your alts stop showing when Windows starts. They still open in RDP, and you're never hidden", &mut on) {

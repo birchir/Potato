@@ -136,6 +136,12 @@ fn steps(h: &mut Harness<'static, potato::app::App>, n: usize) {
     }
 }
 
+/// Bring a setting further down a long page into view.
+fn scroll_to(h: &mut Harness<'static, potato::app::App>, label: &str) {
+    h.get_all_by_label(label).next().unwrap_or_else(|| panic!("no {label}")).scroll_to_me();
+    steps(h, 20);
+}
+
 fn saved() -> serde_json::Value {
     serde_json::from_str(&std::fs::read_to_string(data_dir().join("Potato").join("settings.json")).expect("settings saved")).unwrap()
 }
@@ -168,7 +174,7 @@ fn play_set_up_and_private_servers() {
 
     h.get_by_role_and_label(Role::Tab, "RDPs").click();
     steps(&mut h, 4);
-    h.get_by_role_and_label(Role::Switch, "Open Alts In Their Own Windows").scroll_to_me();
+    h.get_by_role_and_label(Role::Switch, "Fix Frozen Alts").scroll_to_me();
     steps(&mut h, 20);
     save(&mut h, "rdp-alt-windows");
     h.get_by_role_and_label(Role::Switch, "Fix Frozen Alts").click();
@@ -375,62 +381,58 @@ fn click_and_type_everywhere() {
     assert_eq!(saved()["accounts"]["S-1-5-21-3"]["mute"], false, "Mute switch flips");
     save(&mut h, "clicked-account");
 
-    // Performance: Optimize Now, a switch back off, then the core split by hand
+    // Performance: Apply Recommended Tweaks, a switch back off, then the core split by hand
     h.get_by_role_and_label(Role::Tab, "Performance").click();
     steps(&mut h, 10);
-    h.get_by_role_and_label(Role::Button, "Optimize Now").click();
+    h.get_by_role_and_label(Role::Button, "Apply Recommended Tweaks").click();
     steps(&mut h, 30);
-    assert_eq!((saved()["helperCores"].as_u64(), saved()["trimMinutes"].as_u64()), (Some(0), Some(5)), "Optimize Now frees RAM every 5 min and leaves the cores alone");
+    assert_eq!((saved()["coresPerRdp"].as_u64(), saved()["coresForRdps"].as_u64(), saved()["trimMinutes"].as_u64()), (Some(2), Some(2), Some(1)), "RAM every minute, and the cores are the guide's");
+    assert_eq!((saved()["restartHours"].as_u64(), saved()["slowHogs"].as_bool(), saved()["shutdownAt"].as_str()), (Some(0), Some(true), Some("")));
+    assert!(saved()["accounts"].as_object().unwrap().values().all(|a| a["ultraLow"] == true && a["fpsCap"] == 30 && a["mute"] == true), "every account is on Max Savings");
     assert_eq!(saved()["lightRdps"], true, "and turns Lighter RDPs on");
     let p = potato::power::read();
-    assert!(p.high_performance && p.smooth_rdp && p.fast_startup_off && !p.boost_off, "and applied every power setting but the optional one");
+    assert!(p.high_performance && p.fast_startup_off, "and Windows is set like the guides");
     assert!(!p.updates_off, "but never stops Windows Updates by itself");
-    assert!(h.query_by_label("Your PC is fully optimized").is_some());
+    assert!(h.query_by_label_contains("Recommended Tweaks Are On").is_some());
     h.get_by_role_and_label(Role::Switch, "High Performance Power Plan").click();
     steps(&mut h, 30);
     assert!(!potato::power::read().high_performance, "its switch puts the power plan back");
     save(&mut h, "performance-optimize");
-    h.get_by_role_and_label(Role::Tab, "CPU").click();
+    scroll_to(&mut h, "Slow Down CPU Hogs");
+    save(&mut h, "performance-cpu");
+    h.get_by_role_and_label(Role::Switch, "Slow Down CPU Hogs").click();
     steps(&mut h, 4);
-    h.get_by_role_and_label(Role::Switch, "Turn Off CPU Boost").click();
+    assert_eq!(saved()["slowHogs"], false, "its switch turns it off");
+    scroll_to(&mut h, "Above 4G Decoding");
+    save(&mut h, "performance-bios");
+    scroll_to(&mut h, "Remove Windows Bloat");
+    h.get_by_role_and_label(Role::Button, "Remove Windows Bloat").click();
     steps(&mut h, 30);
-    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "only Turn Off CPU Boost leaves the PC able to run less");
-    assert!(potato::power::read().boost_off, "the optional ones still have their own switch");
-    h.get_by_role_and_label(Role::Tab, "Windows").click();
-    steps(&mut h, 4);
+    assert!(h.query_by_label_contains("Opened The Script").is_some(), "the script opens after a restore point");
+    scroll_to(&mut h, "Stop Windows Updates");
     h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();
     steps(&mut h, 30);
     assert!(potato::power::read().updates_off && saved()["blockUpdates"] == true, "Stop Windows Updates stops them and remembers it");
     assert!(h.query_all_by_label_contains("Microsoft Store").count() >= 2, "and warns about the Microsoft Store, on the page and when it's done");
     save(&mut h, "performance-windows");
-    h.get_by_role_and_label(Role::Tab, "RAM And Restarts").click();
-    steps(&mut h, 4);
+    scroll_to(&mut h, "Restart Roblox");
     save(&mut h, "performance-ram");
-    h.get_by_role_and_label(Role::Tab, "What Things Cost").click();
-    steps(&mut h, 4);
+    scroll_to(&mut h, "Potato Itself");
     assert!(h.query_by_label("Small Preview").is_some() && h.query_by_label("About 4%").is_some(), "it says what a preview costs");
     save(&mut h, "performance-costs");
-    h.get_by_role_and_label(Role::Tab, "CPU").click();
-    steps(&mut h, 4);
-    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 1, "only CPU boost has the tag: limits on Roblox free the PC up");
-    h.get_by_label("Cores For RDPs And Macros").scroll_to_me();
+    h.get_by_label("Logical Cores For RDPs And Macros").scroll_to_me();
     steps(&mut h, 20);
-    h.get_by_label("Cores For RDPs And Macros").click();
+    h.get_by_label("Logical Cores For RDPs And Macros").click();
     steps(&mut h, 4);
-    h.get_by_label("Last 3 Cores").click();
+    h.get_by_label("Last 3").click();
     steps(&mut h, 4);
-    assert_eq!(saved()["helperCores"], 3);
+    assert_eq!(saved()["coresForRdps"], 3);
     save(&mut h, "clicked-performance");
 
     // RDPs: the lag switches answer (the demo Windows keeps its answers, so the toast is the check)
-    h.get_by_role_and_label(Role::Tab, "RDP Speed").click();
-    steps(&mut h, 4);
-    assert_eq!(h.query_all_by_label("Lowers Performance").count(), 2, "60 FPS In RDPs and Keep Minimized RDPs Running use more CPU");
-    assert!(h.query_all_by_label("Restart The PC").count() >= 3 && h.query_by_label_contains("With FPS Cap:").is_some(), "settings say what they need and what they work with");
-    h.get_by_role_and_label(Role::Switch, "60 FPS In RDPs").click();
-    steps(&mut h, 30);
-    assert!(h.query_all_by_label_contains("Restart The PC To").count() > 0, "a switch changes Windows");
-    for (name, says) in [("Use The Graphics Card In RDPs", "Restart The PC To"), ("Use The Older RDP Display Driver", "Restart The PC To"), ("Keep Minimized RDPs Running", "Reconnect Your RDPs")] {
+    assert!(h.query_all_by_label("Restart The PC").count() >= 2, "settings say what they need");
+    for (name, says) in [("Use The Graphics Card In RDPs", "Restart The PC To"), ("Use The Older RDP Display Driver", "Restart The PC To"), ("Use TCP Instead Of UDP", "Reconnect Your RDPs")] {
+        scroll_to(&mut h, name);
         h.get_by_role_and_label(Role::Switch, name).click();
         steps(&mut h, 30);
         assert!(h.query_by_label_contains(says).is_some(), "{name}");
@@ -444,12 +446,13 @@ fn click_and_type_everywhere() {
 
     // RDPs: boosting size, a desktop shortcut, a new account typed in
     save(&mut h, "rdp-service");
-    h.get_by_role_and_label(Role::Tab, "Windows").click();
+    h.get_by_role_and_label(Role::Tab, "Performance").click();
     steps(&mut h, 4);
+    scroll_to(&mut h, "Stop Windows Updates");
     h.get_by_role_and_label(Role::Button, "Stop Windows Updates").click();   // now its Undo
     steps(&mut h, 30);
     assert!(!potato::power::read().updates_off && saved()["blockUpdates"] == false, "Undo turns updates back on");
-    h.get_by_role_and_label(Role::Tab, "Alts").click();
+    h.get_by_role_and_label(Role::Tab, "RDPs").click();
     steps(&mut h, 4);
     h.get_all_by_role_and_label(Role::RadioButton, "1800x768").next().expect("Alt1's size").scroll_to_me();
     steps(&mut h, 4);
