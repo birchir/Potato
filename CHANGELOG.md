@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.1.0](https://github.com/birchir/Potato/compare/v1.0.0...v1.1.0) (2027-01-01)
+
+
+### New
+
+* add a list of BIOS settings for your Intel or AMD CPU ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+* add a Run button for the Win11Debloat script, after a restore point ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+* add Apply Recommended Tweaks, which sets everything up like the macro guides in one click ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+* add Slow Down CPU Hogs, so Roblox goes first on a full CPU ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+* remove options that cost performance or barely did anything: 60 FPS In RDPs, Max CPU, Turn Off CPU Boost, Compression, Smoother RDPs, Open Alts In Their Own Windows and the Keep Minimized RDPs Running switch ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+* share 2 logical cores for each RDP between every Roblox and keep the last 2 for RDPs and macros ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+* show Performance as one page ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+
+
+### Fixed
+
+* keep alts in the same order when you click between them ([7f5875b](https://github.com/birchir/Potato/commit/7f5875b4437abed1af5f2c5d8447201892abd455))
+
 ## 1.0.0 (2026-12-31)
 
 
