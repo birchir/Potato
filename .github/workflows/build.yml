@@ -1,0 +1,72 @@
+# Every push to main is tested and built. Release Please keeps a "release" pull request open with the next version number
+# and the changelog, worked out from the commit titles (feat: = 1.X.0, fix: = 1.0.X, feat!: = X.0.0). Merging it makes the
+# tag and a draft release with Potato.exe in it. Publishing the draft is what sends the update to everyone.
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4   # the compiled libraries, so only Potato itself is compiled again
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ hashFiles('Cargo.lock') }}
+      - run: cargo test --lib
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4   # the compiled libraries, so only Potato itself is compiled again
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: build-${{ hashFiles('Cargo.lock') }}
+      - run: cargo build --release
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Potato
+          path: target/release/potato.exe
+  release:
+    needs: [test, windows]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      issues: write
+      pull-requests: write
+    steps:
+      - uses: googleapis/release-please-action@v5
+        id: release
+      # the release commit is the owner's, or GitHub lists the bot as a contributor. Merge it with: gh pr merge N --rebase
+      - if: steps.release.outputs.pr
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+      - if: steps.release.outputs.pr
+        run: |
+          git config user.name "${{ github.repository_owner }}"
+          git config user.email "${{ github.repository_owner_id }}+${{ github.repository_owner }}@users.noreply.github.com"
+          git commit --amend --no-edit --reset-author
+          git push --force
+      - if: steps.release.outputs.release_created
+        uses: actions/download-artifact@v4
+        with:
+          name: Potato
+      - if: steps.release.outputs.release_created
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag_name }}
+        run: |
+          mv potato.exe Potato.exe
+          sha256sum Potato.exe > SHA256SUMS.txt
+          gh release upload "$TAG" Potato.exe SHA256SUMS.txt

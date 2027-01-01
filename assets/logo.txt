@@ -1,0 +1,21 @@
+# Potato's logo: a 16x14 pixel potato. Colour lines first (letter = hex), then the pixel map; . is empty.
+# The app's header, the icon files and the README logo are all drawn from this one map (scripts/icons.py).
+o=#4A4A4A outline
+b=#D6D5D1 body
+h=#FFFFFF highlight
+s=#8D8D8D shade
+e=#4A4A4A eye
+................
+.....oooooo.....
+...oobbbbbboo...
+..obhhbbbbbbbo..
+.obhbbbbbebbbbo.
+.obbbbbbbbbbbbo.
+obbbebbbbbbbbbso
+obbbbbbbbbbebbso
+obbbbbbbbbbbbbso
+.obbbbbebbbbbsso
+.obbbbbbbbbbsso.
+..osbbbbbbsssso.
+...ossssssssoo..
+....oooooooo....
