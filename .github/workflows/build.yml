@@ -51,6 +51,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           ref: ${{ fromJSON(steps.release.outputs.pr).headBranchName }}
+          fetch-depth: 2   # with only one commit, the amend below loses its parent and the pull request can't merge
       - if: steps.release.outputs.pr
         run: |
           git config user.name "${{ github.repository_owner }}"
