@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.1.1](https://github.com/birchir/Potato/compare/v1.1.0...v1.1.1) (2027-01-02)
+
+
+### Fixed
+
+* copy and paste between alts no longer freezes for seconds ([b7dea55](https://github.com/birchir/Potato/commit/b7dea55540cfe9ad05a4ba54cf85ccb32d82e388))
+* hide the leftover Potato.old file after an update ([5bfd829](https://github.com/birchir/Potato/commit/5bfd829b7c5a6a01eaa50943ff81b18e89f71491))
+
 ## [1.1.0](https://github.com/birchir/Potato/compare/v1.0.0...v1.1.0) (2027-01-01)
 
 
