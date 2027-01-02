@@ -13,7 +13,7 @@ use std::time::{Duration, Instant, SystemTime};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{BLACK_BRUSH, ClientToScreen, GetStockObject, HBRUSH};
 use windows::Win32::System::Com::{DISPATCH_FLAGS, DISPATCH_METHOD, DISPATCH_PROPERTYGET, DISPATCH_PROPERTYPUT, DISPPARAMS, IDispatch};
-use windows::Win32::System::DataExchange::COPYDATASTRUCT;
+use windows::Win32::System::DataExchange::{COPYDATASTRUCT, GetClipboardOwner};
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress, LoadLibraryW};
 use windows::Win32::System::Ole::{DISPID_PROPERTYPUT, OleInitialize};
 use windows::Win32::System::Variant::VARIANT;
@@ -160,6 +160,17 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRE
     }
 }
 
+/// What's on the clipboard was copied in this alt: another program pasting it asks this process for it.
+fn copied_here() -> bool {
+    let mut owner = 0;
+    unsafe {
+        if let Ok(h) = GetClipboardOwner() {
+            GetWindowThreadProcessId(h, Some(&mut owner));
+        }
+    }
+    owner == std::process::id()
+}
+
 /// Where the window is right now.
 #[derive(Clone, Copy, PartialEq)]
 enum Place {
@@ -260,6 +271,7 @@ impl View {
     /// How often the picture is taken, by where it is.
     fn pace(&self) {
         let Some(r) = &self.relay else { return };
+        r.lend(copied_here());
         r.set(match (self.place, TOLD.get()) {
             (Some(Place::Away), Some((Want::Preview, _))) => relay::PREVIEW,
             (Some(Place::Away | Place::Tucked), _) => relay::HIDDEN,
