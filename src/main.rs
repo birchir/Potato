@@ -9,6 +9,7 @@ fn main() -> eframe::Result {
         let old = me.with_extension("old");
         std::thread::spawn(move || {
             if old.exists() {
+                system::hide_file(&old);   // an alt window opened before the update keeps it in use for hours
                 system::refresh_icon(&me);
             }
             for _ in 0..30 {

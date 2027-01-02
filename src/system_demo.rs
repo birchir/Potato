@@ -233,3 +233,4 @@ pub fn save_rdp_login(_: &str, _: &str, _: &str) -> bool {
 pub fn trust_rdp_file(_: &str) {}
 
 pub fn refresh_icon(_: &std::path::Path) {}
+pub fn hide_file(_: &std::path::Path) {}

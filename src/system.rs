@@ -696,6 +696,13 @@ pub fn refresh_icon(exe: &std::path::Path) {
     }
 }
 
+/// Out of sight in File Explorer.
+pub fn hide_file(file: &std::path::Path) {
+    use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_HIDDEN, SetFileAttributesW};
+    let path = file.as_os_str().encode_wide_z();
+    let _ = unsafe { SetFileAttributesW(windows::core::PCWSTR(path.as_ptr()), FILE_ATTRIBUTE_HIDDEN) };
+}
+
 /// (in use, total) bytes of RAM.
 pub fn memory() -> (u64, u64) {
     let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
